@@ -115,42 +115,37 @@ M4A（也就是 AAC）不在其中；在 `All files (*.*)` 下選它，或把它
 按下播放，狀態列寫著：
 
 ```text
-播放失敗 — DependencyError: 'PyAudio' is required for this feature. Install it with: pip install "kudio[audio]"
+播放失敗 — can't be played: Error opening OutputStream: Invalid device [PaErrorCode -9996]
 ```
 
-播放是透過 sounddevice。當 sounddevice 無法播放時，可能是沒有輸出裝置，或在 Linux 上缺少 PortAudio
-的函式庫，kudio 就接著試 PyAudio，而在 Linux 與 macOS 上，PyAudio 只有裝了 `[audio]` extra 才會有。
-所以訊息講的是 PyAudio，真正的問題通常是裝置。若 PyAudio 已經裝了、仍然沒有東西可以播放，
-訊息的結尾會變成 `can't be played by pyaudio`。
+播放是透過 sounddevice，破折號後面寫的就是播不出來的原因：
 
-先確認系統有一個其他程式能正常播放的輸出裝置。在 Linux 上，安裝 PortAudio 的函式庫：
-`sudo apt install libportaudio2`。裝 `[audio]` extra 只會改變訊息，不會補上缺少的裝置。
+| 狀態列寫著 | 原因 |
+|---|---|
+| `can't be played: …` | sounddevice 在，但輸出裝置播不了：沒有設定輸出裝置，或裝置被占用、已拔掉 |
+| `DeviceError: sounddevice is installed but could not load PortAudio …` | Linux 缺少 PortAudio 的函式庫：`sudo apt install libportaudio2` |
+| `DeviceError: sounddevice is installed but PortAudio did not start …` | Linux 上沒有連得上的音訊伺服器（PulseAudio 或 PipeWire），例如在容器裡 |
+| `DependencyError: 'sounddevice' is required for this feature …` | 沒有 sounddevice：`pip install "kudio[audio]"` |
 
-### 錄到停止為止的錄音失敗 {#recording-until-you-stop-fails}
+遇到第一種，先確認系統有一個其他程式能正常播放的輸出裝置；這時再裝什麼都沒有用。
 
-「模式」設為「錄到停止為止」，按「● 開始」，會看到：
+### 錄音失敗 {#recording-fails}
+
+兩種模式都透過 sounddevice 錄音，所以上面播放的那些原因，錄音時也一樣。另外兩種是輸入裝置
+自己的問題。選「系統預設」時，預設輸入啟動不了，不會改用別的麥克風：
 
 ```text
-錄音失敗 — DependencyError: 'PyAudio' is required for this feature. Install it with: pip install "kudio[audio]"
+錄音失敗 — DeviceError: the system's default input, device 1, does not start: …; `kudio devices` lists the others, and device= picks one
 ```
 
-「裝置」清單裡只有一個選項，狀態列寫著「找不到輸入裝置 — 是否已安裝 kudio[audio]？」。
+在「裝置」裡依編號選麥克風，或在音效設定裡指定一個能用的預設輸入。
+`DeviceError: No microphone found on this system` 表示這台機器沒有任何能啟動的輸入裝置。
 
-不限長度的錄音由 `kudio.StreamRecorder` 執行，它透過 PyAudio 讀取麥克風。PyPI 只有 Windows 的
-PyAudio 預先編譯版，所以 Windows 的基本安裝就已經有；Linux 與 macOS 則要靠 `[audio]` extra，
-由 pip 對著 PortAudio 的標頭檔編譯。「固定長度」是透過 sounddevice 錄音，不需要 PyAudio。
-
-```bash
-sudo apt install portaudio19-dev     # macOS: brew install portaudio
-pip install "kudiostudio[audio]"
-```
-
-編譯時還需要 C 編譯器。
-
-若 PyAudio 已經裝了，清單是空的時候會改說：
+沒有 sounddevice 時，「裝置」清單只有一個選項，狀態列寫著「找不到輸入裝置 — 是否已安裝 kudio[audio]？」。
+有 sounddevice 時，清單是空的會改說原因：PortAudio 啟動不了時是 kudio 的 `DeviceError`，否則是
 
 ```text
-PyAudio 已經安裝，但系統沒有提供任何輸入裝置給它：請確認麥克風已接上，並在音效設定中啟用。
+sounddevice 已經安裝，但系統沒有提供任何輸入裝置給它：請確認麥克風已接上，並在音效設定中啟用。
 ```
 
 這時再裝什麼都沒有用。清單列出 PortAudio 看得到的每個輸入，並標出各自的 host API：在沒有設定
@@ -161,8 +156,7 @@ Windows WDM-KS 底下。
 
 「沒有錄到任何東西 — 請檢查輸入裝置。」表示停止時這次錄音裡沒有任何音訊：選的裝置什麼都沒送來。
 
-兩種模式的裝置編號不同，「固定長度」用 sounddevice 的編號，「錄到停止為止」用 PyAudio 的，
-所以「裝置」清單會跟著模式換，下方那一行會說明目前顯示的是哪一種編號，兩種模式也各自記得自己選的裝置。
+兩種模式都依 `kudio.list_devices` 給的編號選裝置，切換「模式」時選好的裝置不會變。
 請確認選到的是你要的那支麥克風，插上麥克風之後則按「重新整理裝置」。
 
 ## 指標 {#metrics}
@@ -206,7 +200,7 @@ Windows 上是 Microsoft C++ Build Tools，macOS 上是命令列工具（`xcode-
 Debian 與 Ubuntu 上則是 `build-essential` 與 `python3-dev`。裝好其中一個，再執行一次 pip。
 
 「指標」面板的其他部分都不需要它，只有建立在 PESQ 之上的 CSIG、CBAK 與 COVL 例外，沒有它時
-那一列會寫「需要 PESQ，但沒有安裝」。STOI 與 SDR 來自 `kudiostudio[eval]`，安裝時不需要編譯器。
+那一列會寫「需要 PESQ，但沒有安裝」。STOI 與 SDR 是 kudio 自己算的，不需要另外安裝。
 
 ### 裝了，卻仍顯示未安裝 {#installed-and-still-not-installed}
 

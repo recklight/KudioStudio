@@ -6,8 +6,8 @@
 pip install kudiostudio
 ```
 
-KudioStudio 需要 Python 3.10 以上，以及 kudio 4.2.0 以上：[指標](panels/metrics.md)面板的每個指標、[整批檢查](panels/survey.md)面板的每項檢查它都有，
-也能寫出另存新檔提供的 `.aif`，pip 會一起裝好。視窗是程式自己提供的一個網頁，透過
+KudioStudio 需要 Python 3.10 以上，以及 kudio 5.0 以上：分析、[指標](panels/metrics.md)面板的每個指標和[整批檢查](panels/survey.md)面板的每項檢查都由它計算，
+播放和錄音也透過它的 sounddevice，pip 會一起裝好。視窗是程式自己提供的一個網頁，透過
 [pywebview](https://pywebview.flowrl.com/) 用系統本來就有的網頁元件畫出來：Windows 10 與 11
 是 WebView2，macOS 是 WebKit。這兩個系統都不必另外安裝 GUI 工具組。
 
@@ -26,11 +26,9 @@ Linux 另外需要兩樣 pip 裝不了的東西：
 
 | Extra | 加入的功能 |
 |---|---|
-| `pip install "kudiostudio[eval]"` | 「指標」面板的 STOI 與 SDR |
 | `pip install "kudio[pesq]"` | PESQ（ITU-T P.862），以及建立在它之上的 CSIG、CBAK 與 COVL。它要從原始碼編譯，需要 C 編譯器，Windows 上則是 MSVC Build Tools，所以我把它排除在 `[eval]` 與 `[all]` 之外，否則沒有編譯器的機器連那兩組都裝不起來 |
 | `pip install "kudiostudio[dnsmos]"` | DNSMOS 主觀分數預測。這只會裝 onnxruntime，模型權重沒有隨附，「指標」面板會告訴你去哪裡取得 |
 | `pip install "kudiostudio[enhance]"` | 學習式降噪，基於 PyTorch，透過 [kudioenhance](https://pypi.org/project/kudioenhance/)。沒有 NVIDIA GPU 的 Linux 請先裝 CPU 版 PyTorch，做法見 kudioenhance 的 README |
-| `pip install "kudiostudio[audio]"` | 在 Linux 與 macOS 上錄到按停止為止。它需要 PyAudio，而 PyPI 只有 Windows 的預先編譯版，其他系統要由 pip 現場編譯：請先裝 PortAudio 的標頭檔（`sudo apt install portaudio19-dev`，或 `brew install portaudio`）。Windows 的基本安裝就已經包含 |
 | `pip install "kudiostudio[all]"` | 以上全部，PESQ 除外 |
 
 需要某個 extra 的面板，在它沒裝時會說出缺的是哪一個，而不是直接失敗。

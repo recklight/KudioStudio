@@ -221,10 +221,10 @@ def test_a_playback_failure_reads_in_chinese(tmp_path):
     studio = Studio(prefs=Prefs(tmp_path / "window.json"), language="zh_TW")
     try:
         drain = _events(studio)
-        studio._on_play_failed("DependencyError: 'PyAudio' is required for this feature. "
+        studio._on_play_failed("DependencyError: 'sounddevice' is required for this feature. "
                                "Install it with: pip install kudio[audio]")
         said = [e["text"] for e in drain() if e["type"] == "message"]
-        assert said == ["播放失敗 — DependencyError: 'PyAudio' is required for this "
+        assert said == ["播放失敗 — DependencyError: 'sounddevice' is required for this "
                         "feature. Install it with: pip install kudio[audio]"]
     finally:
         studio.shutdown()
@@ -711,6 +711,28 @@ def test_every_page_file_is_packaged():
     assert "pywebview" in needs
 
 
+def test_kudio_5_is_the_floor_and_sounddevice_the_one_sound_backend():
+    """kudio 5 draws the mel axis with mel_band_hz and records both kinds of take
+    through sounddevice, which its [audio] brings, so 4.x is refused at install
+    and PyAudio is asked for nowhere."""
+    try:
+        import tomllib
+    except ImportError:
+        tomllib = pytest.importorskip("tomli")
+    from packaging.requirements import Requirement
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    extras = project["optional-dependencies"]
+    kudios = [Requirement(spec) for spec in
+              [*project["dependencies"], *extras["eval"], *extras["dnsmos"]]
+              if Requirement(spec).name == "kudio"]
+    assert [sorted(r.extras) for r in kudios] == [["audio", "viz"], ["eval"], ["dnsmos"]]
+    for r in kudios:
+        assert not r.specifier.contains("4.3.0") and r.specifier.contains("5.0.0"), r
+    every = [*project["dependencies"], *(s for specs in extras.values() for s in specs)]
+    assert not [s for s in every if Requirement(s).name.lower() in ("pyaudio", "sounddevice")]
+    assert extras["audio"] == []
+
+
 # ----------------------------------------------------- the same clip, edited
 
 def test_an_edit_of_the_same_clip_keeps_the_colour_scale(studio, tone):
@@ -832,19 +854,14 @@ def test_a_mel_image_carries_the_frequency_of_each_band():
     assert np.all(np.diff(img.bands_hz) > 0)
 
 
-def test_the_mel_scale_is_the_auditory_toolbox_one():
-    """A straight line to 1000 Hz, 15 mel, then 6.4 times the frequency every
-    27 mel, which puts 6400 Hz at 42 and 40,960 at 69. One mel up there is a
-    factor of 1.0711703, the logSpacing of the toolbox's mfcc.m."""
-    hz, mel = [0.0, 200.0, 1000.0, 6400.0, 40960.0], [0.0, 3.0, 15.0, 42.0, 69.0]
-    assert analysis.hz_to_mel(hz) == pytest.approx(np.array(mel))
-    assert analysis.mel_to_hz(mel) == pytest.approx(np.array(hz))
-    line = analysis.mel_to_hz(np.arange(0.0, 16.0))
-    assert np.diff(line) == pytest.approx(np.full(15, 200 / 3))
-    curve = analysis.mel_to_hz(np.arange(15.0, 80.0))
-    assert curve[1:] / curve[:-1] == pytest.approx(np.full(64, 1.0711703), abs=1e-7)
-    back = np.linspace(0.0, 96000.0, 5001)
-    assert analysis.mel_to_hz(analysis.hz_to_mel(back)) == pytest.approx(back)
+@pytest.mark.parametrize("sr, n_mels", [(2, 8), (8000, 16), (11025, 4096), (16000, 40),
+                                        (44100, 128), (48000, 64), (192000, 256)])
+def test_the_mel_axis_is_kudios_to_the_bit(sr, n_mels):
+    """The axis comes from the same place as the filters of the image,
+    kudio.mel_band_hz, not from a second working of the scale that could part
+    from it in the last digits."""
+    assert analysis.mel_bands_hz(sr, n_mels) == tuple(kudio.mel_band_hz(n_mels, sr).tolist())
+    assert not hasattr(analysis, "hz_to_mel") and not hasattr(analysis, "mel_to_hz")
 
 
 def test_mel_bands_a_whole_mel_apart_are_where_the_scale_says():

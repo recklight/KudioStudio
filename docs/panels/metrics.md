@@ -260,13 +260,13 @@ one.
 | NCM, CSII | nothing; numpy and scipy | NCM at 8 or 16 kHz only; CSII from 8 kHz, one row for each level of the reference |
 | CSIG, CBAK, COVL | `pip install "kudio[pesq]"` | 8 or 16 kHz only; wideband MOS-LQO inside at 16 kHz and raw narrowband at 8 kHz, whatever **PESQ scale** says |
 | SRMR, WADA-SNR | nothing; numpy and scipy | no reference needed; SRMR on a 16 kHz copy at other rates |
-| STOI | `pip install "kudiostudio[eval]"` | about 0.4 s of speech once silence is removed |
-| SDR | `pip install "kudiostudio[eval]"` | BSS-SDR, from mir_eval |
+| STOI | nothing; kudio's own | about 0.4 s of speech once silence is removed |
+| SDR | nothing; kudio's own | BSS-SDR, as mir_eval computes it |
 | PESQ | `pip install "kudio[pesq]"` | builds from source and needs a C compiler, on Windows the MSVC Build Tools. 8 or 16 kHz only |
 | DNSMOS | `pip install "kudiostudio[dnsmos]"` and the weights | [above](#what-dnsmos-needs) |
 
-PESQ has an extra of its own because it compiles. Put in `[eval]` or `[all]`,
-it would stop either from installing on a machine without a compiler.
+PESQ has an extra of its own because it compiles. Put in `[all]`, it would
+stop that from installing on a machine without a compiler.
 
 The line under the table says which back-ends are there, and for each one
 that is not, the command that installs it:
@@ -276,9 +276,9 @@ PESQ unavailable — pip install "kudio[pesq]" (builds from source: needs a C
 compiler — on Windows, the MSVC Build Tools)
 ```
 
-The commands name kudio's extras. `kudiostudio[eval]` installs the same as
-`kudio[eval]`, and PESQ has no KudioStudio extra at all. A row with no score
-says which of three things happened, since they need different answers:
+The command names kudio's extra; PESQ has no KudioStudio extra at all. A row
+with no score says which of three things happened, since they need different
+answers:
 
 - `not installed`: the back-end is missing;
 - `not defined at 44100 Hz (PESQ is 8 or 16 kHz)`: PESQ is installed, but

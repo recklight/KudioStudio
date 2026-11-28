@@ -35,8 +35,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: PortAudio for sounddevice
-        # no portaudio19-dev: PyAudio is only installed by default on Windows,
-        # so the Linux jobs run the suite the way a plain Linux install has it
+        # the library alone, as a plain Linux desktop has it; the runner has no
+        # sound server, so PortAudio does not start and the tests say so
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update

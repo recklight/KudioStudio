@@ -70,7 +70,7 @@ RUN_DIR_TIP = ("Rank a trained model, a run directory or the name of published w
                "separate printouts answer.")
 SELECTION_TIP = ("Faster, and lets you judge one difficult passage. Noise estimation "
                  "sees only that range, which is a real difference in the result.")
-METRICS_TEXT = "PESQ / STOI (slow; STOI needs kudio[eval], PESQ needs kudio[pesq])"
+METRICS_TEXT = "PESQ / STOI (slow; PESQ needs kudio[pesq])"
 RUN_NOTE = ("Every method sees identical audio and identical framing, so the "
             "differences are the methods. Click a row to hear it — a low noise floor "
             "is easiest to reach by deleting the speech too.\n\n"

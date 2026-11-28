@@ -134,48 +134,44 @@ the terminal, and the window goes on without remembering.
 Press play, and the status bar says:
 
 ```text
-Playback failed — DependencyError: 'PyAudio' is required for this feature. Install it with: pip install "kudio[audio]"
+Playback failed — can't be played: Error opening OutputStream: Invalid device [PaErrorCode -9996]
 ```
 
-Playback goes through sounddevice. When sounddevice cannot play, because
-there is no output device or, on Linux, because PortAudio's library is
-missing, kudio tries PyAudio next, and on Linux and macOS PyAudio is only
-there with the `[audio]` extra. So the message names PyAudio while the trouble
-is usually the device. With PyAudio installed and still nothing to play on,
-the message ends in `can't be played by pyaudio` instead.
+Playback goes through sounddevice, and the message after the dash is why it
+could not play:
 
-Check that the system has an output device that other programs play through.
-On Linux, install PortAudio's library: `sudo apt install libportaudio2`.
-Installing the `[audio]` extra changes the message, not the missing device.
+| The status bar says | What it is |
+|---|---|
+| `can't be played: …` | sounddevice is there and the output device would not play: none set up, or one that is busy or unplugged |
+| `DeviceError: sounddevice is installed but could not load PortAudio …` | Linux without PortAudio's library: `sudo apt install libportaudio2` |
+| `DeviceError: sounddevice is installed but PortAudio did not start …` | Linux with no sound server to connect to, PulseAudio or PipeWire, as in a container |
+| `DependencyError: 'sounddevice' is required for this feature …` | sounddevice is missing: `pip install "kudio[audio]"` |
 
-### Recording until you stop fails
+For the first, check that the system has an output device that other
+programs play through; installing anything changes nothing then.
 
-With **Mode** on `until stopped`, **● Start** says:
+### Recording fails
+
+Both modes record through sounddevice, so the reasons playback gives above
+hold for a take too. Two more are the input's own. With **System default**
+chosen, a default input that does not start is not swapped for another
+microphone:
 
 ```text
-Recording failed — DependencyError: 'PyAudio' is required for this feature. Install it with: pip install "kudio[audio]"
+Recording failed — DeviceError: the system's default input, device 1, does not start: …; `kudio devices` lists the others, and device= picks one
 ```
 
-and the **Device** list holds a single choice, with
-`No input devices found — is kudio[audio] installed?` in the status bar.
+Choose the microphone by its number in **Device**, or set a working default
+in the sound settings. `DeviceError: No microphone found on this system` is a
+machine with no input that starts at all.
 
-An open-ended take runs on `kudio.StreamRecorder`, which reads the microphone
-through PyAudio. PyPI has PyAudio built for Windows only, so the plain install
-there already has it; on Linux and macOS it comes with the `[audio]` extra,
-and pip compiles it against PortAudio's headers. `fixed length` records
-through sounddevice and works without it.
-
-```bash
-sudo apt install portaudio19-dev     # macOS: brew install portaudio
-pip install "kudiostudio[audio]"
-```
-
-The compile needs a C compiler as well.
-
-With PyAudio installed, an empty list says so instead:
+With no sounddevice, the **Device** list holds a single choice, with
+`No input devices found — is kudio[audio] installed?` in the status bar. With
+sounddevice there, an empty list says why instead: kudio's `DeviceError` when
+PortAudio does not start, or
 
 ```text
-PyAudio is installed but the system offers it no input device: check that a microphone is connected and enabled in the sound settings.
+sounddevice is installed but the system offers it no input device: check that a microphone is connected and enabled in the sound settings.
 ```
 
 Installing anything again changes nothing then. The list holds every input
@@ -188,11 +184,9 @@ microphones appear under Windows WDM-KS alone.
 `Nothing was captured — check the input device.` A take stopped with no audio
 in it: the device chosen delivered nothing.
 
-The two modes number the devices differently, sounddevice's way for
-`fixed length` and PyAudio's for `until stopped`, so the **Device** list
-follows the mode, the line under it says which numbering it shows, and each
-mode remembers its own choice. Check that the one chosen is the microphone
-you meant, and press **Refresh devices** after plugging one in.
+Both modes take the device by the number `kudio.list_devices` gives, and the
+choice stays when **Mode** changes. Check that the one chosen is the
+microphone you meant, and press **Refresh devices** after plugging one in.
 
 ## Metrics
 
@@ -242,8 +236,7 @@ Microsoft C++ Build Tools, on macOS the command line tools
 
 The rest of the Metrics panel does not need it, apart from CSIG, CBAK and
 COVL, which are built on PESQ and say `needs PESQ, which is not installed`
-without it. STOI and SDR come from `kudiostudio[eval]`, which installs
-without a compiler.
+without it. STOI and SDR are kudio's own and need nothing installed.
 
 ### Installed, and still not installed
 

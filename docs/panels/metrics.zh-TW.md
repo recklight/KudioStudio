@@ -206,12 +206,12 @@ NaN 或 inf 樣本時則完全不評分，狀態列會說要修復哪一個。
 | NCM、CSII | 不需要額外安裝；numpy 和 scipy | NCM 只支援 8 或 16 kHz；CSII 需要 8 kHz 以上，參考訊號的每一級各佔一列 |
 | CSIG、CBAK、COVL | `pip install "kudio[pesq]"` | 只支援 8 或 16 kHz；不管「PESQ 尺度」怎麼選，16 kHz 裡面用寬頻 MOS-LQO，8 kHz 用窄頻 raw |
 | SRMR、WADA-SNR | 不需要額外安裝；numpy 與 scipy | 不需要參考訊號；其他取樣率下 SRMR 在 16 kHz 的複本上量 |
-| STOI | `pip install "kudiostudio[eval]"` | 去掉靜音後要有約 0.4 秒的語音 |
-| SDR | `pip install "kudiostudio[eval]"` | BSS-SDR，來自 mir_eval |
+| STOI | 不需要額外安裝；kudio 自己算 | 去掉靜音後要有約 0.4 秒的語音 |
+| SDR | 不需要額外安裝；kudio 自己算 | BSS-SDR，算法和 mir_eval 相同 |
 | PESQ | `pip install "kudio[pesq]"` | 要從原始碼編譯，需要 C 編譯器，Windows 上則是 MSVC Build Tools。只支援 8 或 16 kHz |
 | DNSMOS | `pip install "kudiostudio[dnsmos]"` 與模型權重 | 見[上文](#what-dnsmos-needs) |
 
-PESQ 自成一個 extra，是因為它要編譯。若放進 `[eval]` 或 `[all]`，沒有編譯器的機器連那兩組都裝不起來。
+PESQ 自成一個 extra，是因為它要編譯。若放進 `[all]`，沒有編譯器的機器連這一組都裝不起來。
 
 表格下方那一行說明哪些後端已經裝好，沒裝的則附上安裝指令：
 
@@ -220,8 +220,7 @@ PESQ 無法使用 — pip install "kudio[pesq]"（從原始碼編譯：需要 C 
 MSVC Build Tools）
 ```
 
-這些指令寫的是 kudio 的 extra。`kudiostudio[eval]` 裝的東西與 `kudio[eval]` 相同，PESQ 則沒有對應的
-KudioStudio extra。沒有分數的列會說明是三種情況中的哪一種，因為處理方式各不相同：
+這個指令寫的是 kudio 的 extra，PESQ 沒有對應的 KudioStudio extra。沒有分數的列會說明是三種情況中的哪一種，因為處理方式各不相同：
 
 - 「未安裝」：缺少後端；
 - 「在 44100 Hz 下沒有定義（PESQ 僅支援 8 或 16 kHz）」：PESQ 已安裝，但標準只涵蓋這兩種取樣率；

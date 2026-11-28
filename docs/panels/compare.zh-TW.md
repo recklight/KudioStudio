@@ -46,7 +46,7 @@
 
 「學習式模型」把訓練好的模型加進表格，[下文](#a-trained-model-in-the-same-table)另有說明。
 
-「PESQ / STOI（較慢；STOI 需要 kudio[eval]，PESQ 需要 kudio[pesq]）」在表格中加上這兩個感知分數。
+「PESQ / STOI（較慢；PESQ 需要 kudio[pesq]）」在表格中加上這兩個感知分數。
 它們需要參考訊號，在 28 列的網格上也要花上一段時間。kudio 只在 8 kHz 與 16 kHz 計算 PESQ，
 其他取樣率下這一欄會是空的。這裡的 PESQ 是 MOS-LQO，也就是 kudio 與「指標」面板的預設；
 要放到論文的數字旁邊之前，先看 [PESQ：MOS-LQO 還是 raw](metrics.md#pesq-mos-lqo-or-raw)。

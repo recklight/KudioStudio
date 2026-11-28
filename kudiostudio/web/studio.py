@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import queue
 import threading
@@ -127,6 +128,25 @@ class EventHub:
                 log.debug("event queue full, dropping %s", kind)
 
 
+#: the Files and Markers column, in CSS pixels: how wide it starts, and how
+#: narrow and how wide it may be dragged. Under 200 the buttons of Markers
+#: wrap; over 640 the plots get too little of a small window
+SIDEBAR_WIDTH = 248
+SIDEBAR_WIDTHS = (200, 640)
+
+
+def sidebar_width(value) -> int:
+    """*value* as the column's width: a whole number of pixels, held to
+    SIDEBAR_WIDTHS. ValueError for what is not a finite number."""
+    if isinstance(value, bool):
+        raise ValueError("the width is a number of pixels")
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError("the width is a number of pixels")
+    low, high = SIDEBAR_WIDTHS
+    return int(round(min(max(value, low), high)))
+
+
 def config_dir() -> Path:
     """Where the window keeps its settings between runs."""
     base = os.environ.get("APPDATA") or os.environ.get("XDG_CONFIG_HOME") \
@@ -226,6 +246,10 @@ class Studio:
             self.settings = analysis.Settings(**saved).checked()
         except (TypeError, ValueError):
             self.settings = analysis.Settings()
+        try:
+            self.sidebar_width = sidebar_width(self.prefs.get("sidebar_width", SIDEBAR_WIDTH))
+        except (TypeError, ValueError):
+            self.sidebar_width = SIDEBAR_WIDTH
         self.files: List[str] = []
         #: bumped when the list changes; a state that leaves the list out
         #: says which list the page should still have
@@ -457,6 +481,8 @@ class Studio:
             "call": self.settings.call(),
             "language": self.language,
             "options": dict(self.options.values),
+            "sidebar": {"width": self.sidebar_width, "default": SIDEBAR_WIDTH,
+                        "min": SIDEBAR_WIDTHS[0], "max": SIDEBAR_WIDTHS[1]},
             "busy": [owner for owner, _ in self.jobs.running()],
             "monitoring": self.monitor.running,
             "version_info": {"kudiostudio": __version__, "kudio": kudio.__version__},
@@ -1032,6 +1058,14 @@ class Studio:
                 "messages": i18n.table(self.language)}
 
     @command
+    def set_sidebar_width(self, width) -> int:
+        """The Files and Markers column's width, kept for the next run. The page
+        has laid it out already; this says what it was held to."""
+        self.sidebar_width = sidebar_width(width)
+        self.prefs.set("sidebar_width", self.sidebar_width)
+        return self.sidebar_width
+
+    @command
     def set_language(self, code: str) -> Dict:
         """Takes effect at once: the page asks for its table again."""
         self.language = i18n.normalize(code)
@@ -1105,5 +1139,6 @@ def _audible(value) -> Optional[float]:
     return value if value is not None and value >= SILENCE_LUFS else None
 
 
-__all__ = ["Studio", "EventHub", "Prefs", "AUDIO_TYPES", "PATH_KINDS",
-           "config_dir", "shown_names", "system_language"]
+__all__ = ["Studio", "EventHub", "Prefs", "AUDIO_TYPES", "PATH_KINDS", "SIDEBAR_WIDTH",
+           "SIDEBAR_WIDTHS", "config_dir", "shown_names", "sidebar_width",
+           "system_language"]

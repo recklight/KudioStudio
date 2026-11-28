@@ -12,6 +12,7 @@ import { MenuBar, menuText } from "./menus.js";
 import { Overview } from "./overview.js";
 import { Panels } from "./panels.js";
 import { applyOptions, nextZoom, openSettings, setLanguageHandler } from "./settings.js";
+import { fitNames, resizable } from "./sidebar.js";
 import { SpectrogramPlot } from "./spectrogram.js";
 import { monoFont } from "./timeplot.js";
 import { TimeView } from "./view.js";
@@ -364,6 +365,9 @@ function applyState(next) {
   }
   state = next;
   app.dataset.state = next.has_audio ? "ready" : "empty";
+  if (next.sidebar && next.sidebar.width !== previous?.sidebar?.width) {
+    app.style.setProperty("--side-w", `${next.sidebar.width}px`);
+  }
   applyOptions(next.options, {
     // the plots draw their own labels, in the size and font just set
     resized: () => {
@@ -494,10 +498,11 @@ function renderFiles(s) {
     const li = document.createElement("li");
     li.classList.toggle("current", file.path === s.path);
     if (file.path === s.path) current = li;
-    li.title = file.path;
+    // the whole name and where it is, however the row has cut it
+    li.title = `${file.name}\n${file.path}`;
     li.innerHTML = `<span class="name"></span><button class="btn ghost icon-only small remove"></button>`;
     // under its folder's heading the file's own name is enough
-    li.querySelector(".name").textContent = grouped ? file.path.slice(folder.length + 1) : file.name;
+    li.querySelector(".name").dataset.full = grouped ? file.path.slice(folder.length + 1) : file.name;
     const remove = li.querySelector(".remove");
     remove.innerHTML = svg("close", 2.2);
     remove.title = t("Remove from the list");
@@ -508,6 +513,7 @@ function renderFiles(s) {
     list.append(li);
   }
   $("files-empty").hidden = s.files.length > 0;
+  fitNames(list);
   current?.scrollIntoView?.({ block: "nearest" });
 }
 
@@ -770,6 +776,19 @@ function applyTips() {
 
 // ----------------------------------------------------------------- wiring
 
+/** The Files column's edge, and its names cut again whenever its width
+ *  changes: let go of the edge, a window resized, another size of the page. */
+function bindSidebar() {
+  const list = $("file-list");
+  new ResizeObserver(() => fitNames(list)).observe(list);
+  resizable(app, $("side-handle"), $("side-guide"), {
+    bounds: () => state?.sidebar ?? { default: 248, min: 200, max: 640 },
+    // the tools column and the least the plots are drawn in
+    room: 420 + 360,
+    done: (width) => command("set_sidebar_width", [width]),
+  });
+}
+
 function bind() {
   $("open").addEventListener("click", open);
   $("save").addEventListener("click", saveAs);
@@ -907,6 +926,7 @@ async function boot() {
     if (table) await applyLanguage(table);
   });
   bind();
+  bindSidebar();
   // how many lines the window has sent the status bar since this page
   // opened, so a line said before it opened cannot replace a newer one
   let heard = 0;

@@ -53,7 +53,11 @@ body {
   /* the window's height at any interface size: Settings zooms the page,
      and 100vh would be zoomed with it */
   height: calc(100vh / var(--zoom, 1));
-  grid-template-columns: 248px minmax(0, 1fr) 420px;
+  position: relative;
+  /* the Files and Markers column; the page sets it to the width it was
+     dragged to last */
+  --side-w: 248px;
+  grid-template-columns: var(--side-w) minmax(0, 1fr) 420px;
   grid-template-rows: 52px minmax(0, 1fr) 72px 26px;
   grid-template-areas:
     "top     top       top"
@@ -150,6 +154,7 @@ i[data-icon] svg { width: 100%; height: 100%; }
 /* ------------------------------------------------------------- side panel */
 
 .sidebar {
+  position: relative;
   display: flex;
   flex-direction: column;
   border-right: var(--line);
@@ -157,6 +162,36 @@ i[data-icon] svg { width: 100%; height: 100%; }
   background: rgba(16, 22, 30, 0.55);
 }
 .side-section { padding: 12px 12px 10px; border-bottom: var(--line); }
+/* The column's right edge, dragged to widen it. A wider column beats a
+   smaller font, which still cuts a long name, and a scroll bar, which would
+   take the markers out of sight with the names. While it is dragged only the
+   guide moves, so the plots are drawn again once, when it is let go. */
+.side-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 5;
+}
+.side-handle:hover, .side-handle:focus-visible, .app.resizing .side-handle {
+  background: linear-gradient(to right, transparent 3px, var(--primary) 3px,
+                              var(--primary) 5px, transparent 5px);
+  outline: none;
+}
+.side-guide {
+  position: absolute;
+  top: 52px;
+  bottom: 98px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--primary);
+  box-shadow: var(--glow);
+  pointer-events: none;
+  z-index: 20;
+}
+.app.resizing { cursor: col-resize; user-select: none; }
 .side-section.grow { flex: 1; min-height: 0; display: flex; flex-direction: column; border-bottom: none; }
 /* The file list scrolls within a little over half the panel. Left to grow, a
    folder of a few hundred takes ran it past the bottom of the window, where

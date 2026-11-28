@@ -77,12 +77,14 @@ class RecordPanel(WebPanel):
                 "meter_floor": tools.METER_FLOOR_DB}
 
     @command
-    def devices(self, streaming: bool) -> Dict:
-        found = tools.stream_devices() if streaming else tools.input_devices()
+    def devices(self) -> Dict:
+        """One list for both modes: kudio.record and kudio.StreamRecorder
+        number the devices alike."""
+        found = tools.input_devices()
         if len(found) <= 1:
-            self.report(tools.no_devices_reason(bool(streaming)))
+            self.report(tools.no_devices_reason())
         return {"devices": [[label, index] for label, index in found],
-                "space": tools.device_space(bool(streaming))}
+                "space": tools.device_space()}
 
     @command
     def call_text(self, streaming: bool, seconds: float, sr: int, channels: int,
@@ -114,6 +116,10 @@ class RecordPanel(WebPanel):
 
     def _start_stream(self, sr: int, channels: int, device, monitor: str) -> None:
         try:
+            # the input kudio takes when given none, worked out here so the
+            # panel knows which device the take is made on
+            if device is None:
+                device = tools.default_input()
             self._recorder = kudio.StreamRecorder(device=device, sr=sr,
                                                   channels=channels).start()
         except Exception as e:  # noqa: BLE001

@@ -26,20 +26,10 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: Editors",
 ]
 dependencies = [
-    # 4.2.0 is the first kudio with tonal_lines, vad(band=) and the band edge,
-    # sample grid and full-scale count of audio_report, which Metrics and
-    # Survey show; 4.1.0 writes the .aif Save As offers; 4.0.0
-    # brought the measures the Metrics panel shows beside PESQ, STOI and SDR:
-    # LLR, IS, CEP, WSS, fwSegSNR, LSD, CSIG/CBAK/COVL, NCM, CSII, SRMR and
-    # WADA-SNR
-    "kudio[viz]>=4.2.0",
-    # playback and fixed-length recording
-    "sounddevice>=0.4.5",
-    # the open-ended take, kudio.StreamRecorder. PyPI has PyAudio wheels for
-    # Windows only; anywhere else pip compiles it against PortAudio's headers,
-    # and a plain install should never need a compiler, so there it is the
-    # [audio] extra instead
-    "PyAudio>=0.2.13; sys_platform == 'win32'",
+    # kudio 5 computes the mel view, the pitch track and the resampling
+    # itself and records through sounddevice alone, and mel_band_hz labels the
+    # mel axis. [audio] brings sounddevice: playback and both kinds of take
+    "kudio[viz,audio]>=5.0",
     # the window: a page served from this process, shown in the system's own
     # web view (WebView2 on Windows, WebKit on macOS). Where pywebview finds
     # no web view to draw with, the page opens in the default browser instead
@@ -54,17 +44,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# recording until stopped, on Linux and macOS: needs PortAudio's headers
-# (portaudio19-dev, or brew install portaudio) and a C compiler
-audio = ["PyAudio>=0.2.13"]
-eval = ["kudio[eval]>=4.2.0"]
+# empty: sounddevice comes with kudio[audio] in the core dependencies, and
+# pip install "kudiostudio[audio]" installs KudioStudio as it is
+audio = []
+eval = ["kudio[eval]>=5.0"]
 # DNSMOS in the Metrics panel. The weights are NOT bundled -- see
 # kudio.find_dnsmos_model for where to get them.
-dnsmos = ["kudio[dnsmos]>=4.2.0"]
+dnsmos = ["kudio[dnsmos]>=5.0"]
 # learned models in the Enhance and Compare panels; pulls in PyTorch, hence
 # optional. 2.0 publishes weights the panels take by name (gtcrn-vbd16k)
 enhance = ["kudioenhance>=2.0"]
-all = ["kudiostudio[audio,eval,dnsmos,enhance]"]
+all = ["kudiostudio[eval,dnsmos,enhance]"]
 dev = ["kudiostudio[eval]", "pytest>=7.0"]
 # the user guide at recklight.github.io/KudioStudio: mkdocs build --strict
 docs = ["mkdocs>=1.6,<2", "mkdocs-material>=9.5", "mkdocs-static-i18n>=1.2", "jieba"]

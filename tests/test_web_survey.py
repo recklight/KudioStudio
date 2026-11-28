@@ -2,7 +2,6 @@
 """The Survey panel: audio_report and friends over a folder of takes."""
 from __future__ import annotations
 
-import inspect
 import math
 import re
 import time
@@ -67,7 +66,6 @@ def test_each_file_gets_a_row_and_a_bad_one_says_why(corpus):
     assert not survey.matches(rows["clean.wav"], "clipped")
 
 
-@pytest.mark.skipif(not hasattr(kudio, "tonal_lines"), reason="the kudio installed has no tonal_lines")
 def test_a_hum_is_found_as_lines_and_a_comb(corpus):
     row = _rows(corpus)["hum.wav"]
     assert row.lines >= 5 and row.comb_hz == pytest.approx(50.0, abs=0.1)
@@ -108,8 +106,6 @@ def test_the_voice_share_stands_above_its_scrambled_copy_on_speech():
     assert not a > b + survey.VOICE_MARGIN
 
 
-@pytest.mark.skipif("band" not in inspect.signature(kudio.vad).parameters,
-                    reason="the kudio installed judges the whole band")
 def test_anything_that_rises_and_falls_stands_above_its_copy_not_only_speech():
     """The copy keeps the spectrum and loses the rise and fall in time, so
     noise switched on and off every 0.3 s counts as much as a voice does:

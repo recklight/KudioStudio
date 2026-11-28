@@ -73,14 +73,16 @@ class FakeRecorder:
 
 
 class FakeCheckDevice:
-    """PyAudio's inputs as `CheckDevice` lists them: *inputs* is (index,
-    name) pairs, and *default* the index PyAudio calls its default input, or
-    None for a machine that has none."""
+    """kudio 5's `CheckDevice` on a machine whose inputs are *inputs*, (index,
+    name) pairs: *default* is the index the system calls its default input, or
+    None for a machine that has none, and the indices in *dead* open and do not
+    start, as a Bluetooth headset that is not connected."""
     inputs = []
     default = None
+    dead = ()
 
     def __init__(self, frame_size=1024):
-        self.p = self               # one object plays CheckDevice and its PyAudio
+        self.p = self               # one object plays CheckDevice and its .p
 
     def __enter__(self):
         return self
@@ -88,14 +90,30 @@ class FakeCheckDevice:
     def __exit__(self, *exc):
         return False
 
-    def system_devices(self):
-        return [{"Device": name, "index": index, "fs": 48000.0, "out": 0, "in": 2}
-                for index, name in self.inputs]
-
     def get_default_input_device_info(self):
         if self.default is None:
-            raise OSError("No Default Input Device Available")     # as PyAudio says it
+            raise OSError("No Default Input Device Available")     # as kudio says it
         return {"index": self.default, "name": dict(self.inputs).get(self.default, "")}
+
+    def default_input(self):
+        """The system's default input, or with none the last that starts."""
+        from kudio.exceptions import DeviceError
+        if self.default is not None:
+            if self.default in self.dead:
+                raise DeviceError(f"the system's default input, device {self.default}, "
+                                  f"does not start")
+            return self.default
+        for index, _ in reversed(self.inputs):
+            if index not in self.dead:
+                return index
+        raise DeviceError("No microphone found on this system")
+
+    @classmethod
+    def list_devices(cls, kind=None):
+        """kudio.list_devices on the same machine."""
+        return [{"index": index, "name": name, "max_input_channels": 2,
+                 "max_output_channels": 0, "default_samplerate": 48000.0, "api": ""}
+                for index, name in cls.inputs]
 
 
 #: Just enough of a document for a page module, and the ui.js it builds its

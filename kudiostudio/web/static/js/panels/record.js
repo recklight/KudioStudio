@@ -10,16 +10,16 @@ export async function mount(root, ctx) {
   memory.channels ??= 1;
   memory.seconds ??= 3;
   memory.monitor ??= "";
-  // one per mode: sounddevice and PyAudio number devices independently, so
-  // the same number in the other mode is another device
-  memory.devices ??= {};
+  // one for both modes: kudio.record and kudio.StreamRecorder number the
+  // devices alike
+  memory.device ??= "";
 
   const box = ui.section("kudio.record / kudio.StreamRecorder");
   const form = ui.form();
   const mode = ui.select(info.modes, { value: memory.mode, translate: true, onChange: onMode });
   const device = document.createElement("select");
   device.className = "mono";
-  device.addEventListener("change", () => { memory.devices[mode.value] = device.value; changed(); });
+  device.addEventListener("change", () => { memory.device = device.value; changed(); });
   const space = ui.hint("");
   // any rate can be typed; the usual ones are offered
   const rate = document.createElement("input");
@@ -82,8 +82,8 @@ export async function mount(root, ctx) {
   }
 
   async function loadDevices() {
-    const answer = await ctx.call("devices", [isStream()]);
-    const keep = memory.devices[mode.value];
+    const answer = await ctx.call("devices");
+    const keep = memory.device;
     device.replaceChildren();
     for (const [label, index] of answer.devices) {
       device.append(new Option(t(label), index === null ? "" : String(index)));
@@ -97,7 +97,7 @@ export async function mount(root, ctx) {
   function onMode() {
     memory.mode = mode.value;
     syncButtons();
-    loadDevices();
+    changed();
   }
 
   async function changed() {

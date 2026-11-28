@@ -37,38 +37,11 @@ LEVEL_PERCENTILES = (40.0, 99.8)
 #: of 32769 bins, 230 million, and is refused with what to change.
 MAX_IMAGE_VALUES = 64_000_000
 
-#: The mel scale kudio's mel filters are spaced on: 200/3 Hz a mel up to
-#: 1000 Hz, which is 15 mel, and from there 6.4 times the frequency every 27
-#: mel. M. Slaney, "Auditory Toolbox", Interval Research Corporation,
-#: Technical Report 1998-010, 1998.
-MEL_HZ = 200.0 / 3.0
-KNEE_HZ, KNEE_MEL = 1000.0, 15.0
-LOG_RATIO, LOG_MELS = 6.4, 27.0
-
-
-def mel_to_hz(mel) -> np.ndarray:
-    mel = np.asarray(mel, dtype=np.float64)
-    above = KNEE_HZ * LOG_RATIO ** ((mel - KNEE_MEL) / LOG_MELS)
-    return np.where(mel < KNEE_MEL, mel * MEL_HZ, above)
-
-
-def hz_to_mel(hz) -> np.ndarray:
-    hz = np.asarray(hz, dtype=np.float64)
-    # where() works out both sides of the knee, and 0 Hz has no log
-    ratio = np.maximum(hz, KNEE_HZ) / KNEE_HZ
-    above = KNEE_MEL + LOG_MELS * np.log(ratio) / np.log(LOG_RATIO)
-    return np.where(hz < KNEE_HZ, hz / MEL_HZ, above)
-
-
 def mel_bands_hz(sr: int, n_mels: int) -> Tuple[float, ...]:
-    """Where the mel bands from 0 Hz to Nyquist are centred, lowest first.
-
-    A band's filter rises from the centre below its own and falls to the one
-    above, so the points are n_mels + 2, evenly spaced in mel, and the two at
-    the ends are no band's centre.
-    """
-    points = np.linspace(0.0, float(hz_to_mel(sr / 2.0)), n_mels + 2)
-    return tuple(mel_to_hz(points[1:-1]).tolist())
+    """Where the mel bands from 0 Hz to Nyquist are centred, lowest first: the
+    axis of the mel view, from kudio.mel_band_hz, so it is worked out where the
+    filters of kudio.melspectrogram are."""
+    return tuple(kudio.mel_band_hz(n_mels, sr).tolist())
 
 
 def mono(y: np.ndarray) -> np.ndarray:
@@ -313,5 +286,4 @@ def _pool(data: np.ndarray, size: int, axis: int) -> np.ndarray:
 
 
 __all__ = ["MODES", "MAX_IMAGE_VALUES", "Peaks", "Settings", "Image", "Slice", "mono",
-           "peaks", "image", "image_slice", "lowest_log_hz", "mel_to_hz", "hz_to_mel",
-           "mel_bands_hz"]
+           "peaks", "image", "image_slice", "lowest_log_hz", "mel_bands_hz"]

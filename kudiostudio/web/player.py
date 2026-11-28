@@ -3,7 +3,7 @@
 
 The audio is played here, by Python, and never sent to the page: a long clip
 would be hundreds of megabytes there, and sounddevice is what the recording
-side uses anyway. Neither backend reports progress, so the playhead is
+side uses anyway. sounddevice does not report progress, so the playhead is
 estimated from a monotonic clock started when the samples were handed over;
 the page runs the same clock to animate it, from the start time it is given.
 """
@@ -23,6 +23,8 @@ log = logging.getLogger(__name__)
 
 
 def _sounddevice():
+    """sounddevice for stop(), or None where it is missing or PortAudio did not
+    start: then nothing was playing."""
     try:
         import sounddevice as sd
         return sd
@@ -95,31 +97,18 @@ class Player:
             self._timer.daemon = True
             self._timer.start()
 
-        if _sounddevice() is not None:
-            # non-blocking: the call returns once the samples are queued. When
-            # sounddevice has no device, kudio falls back to PyAudio, which
-            # raises where it is not installed rather than returning a message
-            try:
-                err = kudio.play_audio(out, rate=sr)
-            except Exception as e:  # noqa: BLE001 - reported, never raised
-                err = f"{type(e).__name__}: {e}"
-            if err:
-                self._fail(playback, str(err))
-                return None
-            return playback
-        # PyAudio blocks until the end, so it gets a thread of its own
-        thread = threading.Thread(target=self._blocking, args=(out, sr, playback),
-                                  daemon=True)
-        thread.start()
-        return playback
-
-    def _blocking(self, out: np.ndarray, sr: int, playback: Playback) -> None:
+        # non-blocking: the call returns once sounddevice has queued the
+        # samples. A device that will not play comes back as a message; no
+        # sounddevice is a DependencyError and a PortAudio that does not start
+        # a DeviceError, and either is said, not raised
         try:
             err = kudio.play_audio(out, rate=sr)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - reported, never raised
             err = f"{type(e).__name__}: {e}"
         if err:
             self._fail(playback, str(err))
+            return None
+        return playback
 
     def stop(self) -> float:
         """Stop, and return where the playhead is."""

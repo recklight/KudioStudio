@@ -57,7 +57,7 @@ Enhance is where to tune the one you picked.
 **Learned model** adds a trained model to the table; it has
 [a section of its own](#a-trained-model-in-the-same-table).
 
-**PESQ / STOI (slow; STOI needs kudio[eval], PESQ needs kudio[pesq])** adds
+**PESQ / STOI (slow; PESQ needs kudio[pesq])** adds
 the two perceptual scores to the table. They need a reference, and over a grid
 of 28 they take a while. kudio computes PESQ only at 8 and 16 kHz, so at any
 other rate its column stays empty. The PESQ here is MOS-LQO, kudio's default

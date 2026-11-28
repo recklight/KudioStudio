@@ -87,11 +87,10 @@ class MetricsPanel(WebPanel):
         y = np.asarray(self.session.y, dtype=np.float32)
         try:
             report = kudio.audio_report(y, self.session.sr)
-            # a kudio after 4.1 has it; the lines are rows, not findings,
-            # since a held note is a comb as much as a hum is
+            # the lines are rows, not findings, since a held note is a comb as
+            # much as a hum is
             lines = (kudio.tonal_lines(y, self.session.sr)
-                     if hasattr(kudio, "tonal_lines") and not report.non_finite_samples
-                     else None)
+                     if not report.non_finite_samples else None)
         except Exception as e:  # noqa: BLE001
             self.report(f"Inspection failed — {type(e).__name__}: {e}")
             return self.info()

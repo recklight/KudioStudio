@@ -19,6 +19,14 @@ one before. The folder button beside the heading adds more files, and
 Switching asks first when the open clip holds an edit or a take no file does:
 [Before a clip is replaced](editing.md#before-a-clip-is-replaced).
 
+A name too long for the column is cut in the middle, so the start and the
+extension stay: `very_long_recordi…_take3.wav`. Hover over it for the whole
+name and the path. To see more of the names, drag the column's right edge;
+the width is kept for the next time the window opens, and a double-click on
+the edge goes back to the default. A wider column is the way because a
+smaller font still cuts a long name, and a scroll bar across the column would
+take the markers under it out of sight along with the start of every name.
+
 **Markers**, under it, are named points and ranges that stay put, unlike a
 selection. [Markers](editing.md#markers), on the editing page, covers them.
 

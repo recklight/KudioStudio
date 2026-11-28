@@ -805,13 +805,12 @@ def test_metrics_names_which_pesq_scale_it_shows(studio, monkeypatch):
 
 
 def test_pesq_install_advice_names_the_extra_that_installs_it(studio):
-    """`kudio[eval]` does not carry PESQ, which builds from source and has an
-    extra of its own, so one hint for all three back-ends would send people
-    to an extra that installs nothing new."""
+    """PESQ builds from source and has an extra of its own. STOI and SDR are
+    kudio's own, always there, so nothing names an extra for them."""
     assert "kudio[pesq]" in metrics.INSTALL_HINT["PESQ"]
     assert "compiler" in metrics.INSTALL_HINT["PESQ"]
-    assert metrics.INSTALL_HINT["STOI"] == 'pip install "kudio[eval]"'
-    assert metrics.INSTALL_HINT["SDR"] == 'pip install "kudio[eval]"'
+    assert set(metrics.INSTALL_HINT) == {"PESQ"}
+    assert metrics.installed()["STOI"] and metrics.installed()["SDR"]
 
     text = metrics.availability({"PESQ": False, "STOI": True, "SDR": True})
     assert "PESQ unavailable" in text

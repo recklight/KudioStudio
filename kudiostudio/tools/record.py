@@ -2,16 +2,19 @@
 """Capture from an input device -- `kudio.record` and `kudio.StreamRecorder`.
 
 Two ways to record, because they answer different questions. Fixed length
-(`kudio.record`, sounddevice) is one blocking call: you say how long up front
-and nothing is observable until it returns. Right for a scripted capture,
-useless for a person at a microphone. Until stopped (`kudio.StreamRecorder`,
-PyAudio) opens the stream and hands frames back as they arrive, so the level
-is visible *before* the take is committed -- the only moment at which a
-clipped recording can still be prevented rather than diagnosed.
+(`kudio.record`) is one blocking call: you say how long up front and nothing
+is observable until it returns. Right for a scripted capture, useless for a
+person at a microphone. Until stopped (`kudio.StreamRecorder`) opens the
+stream and hands frames back as they arrive, so the level is visible
+*before* the take is committed -- the only moment at which a clipped
+recording can still be prevented rather than diagnosed.
 
-The two backends number devices independently: an index from
-`kudio.list_devices` is a sounddevice index and means something else to
-PyAudio. So the device list follows the mode, and says which space it shows.
+Both go through sounddevice and take the indices `kudio.list_devices` gives,
+so one list serves both modes. Its first choice is the input kudio takes when
+it is given none (`kudio.CheckDevice.default_input`): the system's default
+input, or with none, the last input that opens and starts. A take until
+stopped works that index out before it opens the device, so the panel can say
+which device the take is made on.
 """
 from __future__ import annotations
 
@@ -48,8 +51,8 @@ TAKE_NOTE = ("The recording replaces the current audio and becomes the new basel
              "and level as soon as it lands — a clipped take is best redone, since "
              "nothing downstream can undo it.")
 MONITOR_OFF = "off — show what the microphone sends"
-#: the first until-stopped choice when PyAudio names no default input
-NO_DEFAULT_INPUT = "Last input device (PyAudio names no default)"
+#: the first choice when the system names no default input: what kudio takes then
+NO_DEFAULT_INPUT = "Last input that starts (the system names no default)"
 
 NO_BACKEND = "No input devices found — is kudio[audio] installed?"
 NO_INPUTS = ("{} is installed but the system offers it no input device: check that a "
@@ -68,64 +71,64 @@ def rms_db(block: np.ndarray, previous: float, smoothing: float = 0.7) -> float:
     return smoothing * previous + (1.0 - smoothing) * now
 
 
-def input_devices() -> List[Tuple[str, Optional[int]]]:
-    """sounddevice input devices -- the index space `kudio.record` accepts."""
-    devices: List[Tuple[str, Optional[int]]] = [("System default", None)]
-    try:
-        for d in kudio.list_devices("input"):
-            devices.append((f"[{d['index']}] {d['name']}", d["index"]))
-    except Exception as e:  # noqa: BLE001 - no audio backend on this machine
-        log.warning("device enumeration failed: %s", e)
-    return devices
-
-
-def stream_devices() -> List[Tuple[str, Optional[int]]]:
-    """PyAudio input devices -- the index space `StreamRecorder` accepts.
-
-    "System default" carries PyAudio's default input by its index. Given
-    None, `StreamRecorder` opens the last input PyAudio lists
-    (`CheckDevice.input_device`), which need not be the one the system
-    records from once a webcam or a line input is attached too. When PyAudio
-    names no default, the first choice says what None opens instead.
-    """
-    default: Optional[int] = None
-    devices: List[Tuple[str, Optional[int]]] = []
+def _has_default_input() -> bool:
     try:
         with kudio.CheckDevice() as check:
-            for d in check.system_devices():
-                if d.get("in", 0):
-                    # the host API tells apart the same microphone under MME,
-                    # WASAPI and WDM-KS, each with its own index
-                    api = f" ({d['api']})" if d.get("api") else ""
-                    devices.append((f"[{d['index']}] {d['Device']}{api}", d["index"]))
-            try:
-                default = int(check.p.get_default_input_device_info()["index"])
-            except Exception as e:  # noqa: BLE001 - PyAudio raises OSError for none
-                log.info("PyAudio names no default input: %s", e)
-    except Exception as e:  # noqa: BLE001
-        log.warning("PyAudio device enumeration failed: %s", e)
-    first = ("System default", default) if default is not None else (NO_DEFAULT_INPUT, None)
-    return [first] + devices
+            check.p.get_default_input_device_info()
+        return True
+    except Exception:  # noqa: BLE001 - none there, or no sounddevice at all
+        return False
 
 
-def no_devices_reason(streaming: bool) -> str:
-    """Why a device list holds no input: the backend missing, or the backend
-    there and the system giving it nothing. Telling someone with PyAudio
-    installed to install it sends them the wrong way."""
-    backend = "pyaudio" if streaming else "sounddevice"
-    if importlib.util.find_spec(backend) is None:
+def input_devices() -> List[Tuple[str, Optional[int]]]:
+    """The inputs both modes take, by `kudio.list_devices` index, after a first
+    choice of None: the input kudio takes when it is given none. When the
+    system names no default, that choice says what None opens instead."""
+    devices: List[Tuple[str, Optional[int]]] = []
+    try:
+        for d in kudio.list_devices("input"):
+            # the host API tells apart the same microphone under MME, WASAPI
+            # and WDM-KS, each with its own index
+            api = f" ({d['api']})" if d.get("api") else ""
+            devices.append((f"[{d['index']}] {d['name']}{api}", d["index"]))
+    except Exception as e:  # noqa: BLE001 - no audio backend on this machine
+        log.warning("device enumeration failed: %s", e)
+    first = "System default" if not devices or _has_default_input() else NO_DEFAULT_INPUT
+    return [(first, None)] + devices
+
+
+def default_input() -> int:
+    """The index kudio takes when it is given none, for a take until stopped.
+
+    :raises DeviceError: when the system's default input does not start, or
+        no input starts.
+    """
+    with kudio.CheckDevice() as check:
+        return int(check.default_input())
+
+
+def no_devices_reason() -> str:
+    """Why the device list holds no input: sounddevice missing, PortAudio not
+    starting, or both there and the system giving them nothing. Telling
+    someone with sounddevice installed to install it sends them the wrong way."""
+    if importlib.util.find_spec("sounddevice") is None:
         return NO_BACKEND
-    return NO_INPUTS.format("PyAudio" if streaming else "sounddevice")
+    try:
+        kudio.list_devices("input")
+    except Exception as e:  # noqa: BLE001 - the reason is what it says
+        return f"{type(e).__name__}: {e}"
+    return NO_INPUTS.format("sounddevice")
 
 
-def device_space(streaming: bool) -> str:
-    return ("PyAudio device indices (CheckDevice)" if streaming
-            else "sounddevice device indices (kudio.list_devices)")
+def device_space() -> str:
+    return "sounddevice device indices (kudio.list_devices)"
 
 
 def call_text(streaming: bool, seconds: float, sr: int, channels: int,
               device: Optional[int]) -> str:
     if streaming:
+        if device is None:
+            device = "kudio.CheckDevice().default_input()"
         return (f"kudio.StreamRecorder(device={device}, sr={sr}, "
                 f"channels={channels}).start() … .stop()")
     return f"kudio.record(seconds={seconds}, sr={sr}, channels={channels}, device={device})"
@@ -172,5 +175,5 @@ def monitor_text(label: str, raw_db: float, clean_db: float, latency_s: float) -
 __all__ = ["COMMON_RATES", "METER_FLOOR_DB", "METER_INTERVAL_MS", "MODES", "MODE_FIXED",
            "MODE_STREAM", "MONITOR_OFF", "MONITOR_TIP", "NO_BACKEND", "NO_DEFAULT_INPUT",
            "NO_INPUTS", "TAKE_NOTE", "no_devices_reason",
-           "call_text", "check_take", "device_space", "input_devices", "mono",
-           "monitor_text", "rms_db", "stream_devices", "take_text"]
+           "call_text", "check_take", "default_input", "device_space", "input_devices",
+           "mono", "monitor_text", "rms_db", "take_text"]

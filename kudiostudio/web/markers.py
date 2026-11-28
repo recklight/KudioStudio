@@ -6,7 +6,6 @@ draws it. Rows are addressed by their index in that list.
 """
 from __future__ import annotations
 
-import inspect
 import logging
 from pathlib import Path
 from typing import Dict, Optional
@@ -116,11 +115,9 @@ class Markers:
         if not s.has_audio:
             return self._done()
         # above 48 kHz the floor over the speech band can outweigh a voice,
-        # so the frames are judged on 100-4000 Hz where the kudio installed
-        # can do that; below, the whole band, which keeps the fricatives
-        band = {}
-        if s.sr > SPEECH_BAND_ABOVE and "band" in inspect.signature(kudio.vad).parameters:
-            band = {"band": (100.0, 4000.0)}
+        # so the frames are judged on 100-4000 Hz; below, the whole band,
+        # which keeps the fricatives
+        band = {"band": (100.0, 4000.0)} if s.sr > SPEECH_BAND_ABOVE else {}
         try:
             spans = kudio.vad(s.y, s.sr, **band)
         except Exception as e:  # noqa: BLE001

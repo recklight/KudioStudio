@@ -641,8 +641,7 @@ def test_switching_files_leaves_the_unchanged_list_out(studio, tmp_path):
 def test_find_speech_at_a_high_rate_judges_the_speech_band(studio, sr, judged_on_band,
                                                            monkeypatch):
     """At 192 kHz a floor above 20 kHz can outweigh a voice on the whole band;
-    a kudio whose vad takes a band is asked for 100-4000 Hz there."""
-    import inspect
+    vad is asked for 100-4000 Hz there."""
     asked = {}
 
     def vad(y, rate, band=None):
@@ -650,7 +649,6 @@ def test_find_speech_at_a_high_rate_judges_the_speech_band(studio, sr, judged_on
         return [(0.1, 0.4)]
 
     monkeypatch.setattr(kudio, "vad", vad)
-    assert "band" in inspect.signature(kudio.vad).parameters
     studio.session.set_audio(np.zeros(sr, np.float32), sr, name="take")
     studio.call("markers.find_speech")
     assert (asked["band"] == (100.0, 4000.0)) is judged_on_band

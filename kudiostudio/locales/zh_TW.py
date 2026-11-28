@@ -559,8 +559,8 @@ MESSAGES = {
         '選用：執行目錄，或已發布的權重：{}',
     "Rank a trained model, a run directory or the name of published weights, in the same table as the statistical methods. 'Is the model actually better than log-MMSE' is not a question two separate printouts answer.":
         '把訓練好的模型（執行目錄，或已發布權重的名稱）與統計式方法排在同一張表裡。「模型真的比 log-MMSE 好嗎」不是兩份分開的輸出能回答的問題。',
-    'PESQ / STOI (slow; STOI needs kudio[eval], PESQ needs kudio[pesq])':
-        'PESQ / STOI（較慢；STOI 需要 kudio[eval]，PESQ 需要 kudio[pesq]）',
+    'PESQ / STOI (slow; PESQ needs kudio[pesq])':
+        'PESQ / STOI（較慢；PESQ 需要 kudio[pesq]）',
     'compare only the selected range':
         '只比較選取範圍',
     'Faster, and lets you judge one difficult passage. Noise estimation sees only that range, which is a real difference in the result.':
@@ -1076,7 +1076,7 @@ MESSAGES = {
         '頻寬',
     '{} Hz of {} Hz available':
         '可用 {1} Hz 中的 {0} Hz',
-    # what a kudio after 4.1 adds to the table
+    # the full-scale count, the band limit and the sample grid in the table
     '{} ({}%), {} at full scale':
         '{} 個（{}%），滿刻度 {} 個',
     'Band limit':
@@ -1183,8 +1183,8 @@ MESSAGES = {
         '錄音',
     'System default':
         '系統預設',
-    'Last input device (PyAudio names no default)':
-        '最後一個輸入裝置（PyAudio 沒有指定預設輸入）',
+    'Last input that starts (the system names no default)':
+        '最後一個能啟動的輸入裝置（系統沒有指定預設輸入）',
     'off — show what the microphone sends':
         '關閉 — 顯示麥克風送來的原始訊號',
     'Denoise the rolling display as it arrives (kudio.StreamEnhancer).\nMonitoring only — the take is committed exactly as recorded.\nOnly the per-frame methods can stream; the rest need the whole\nspectrogram and are in the Enhance panel.':
@@ -1219,8 +1219,6 @@ MESSAGES = {
         '播放失敗 — {}',
     'The recording replaces the current audio and becomes the new baseline for Undo and Metrics. Needs kudio[audio]. Every take is checked for clipping and level as soon as it lands — a clipped take is best redone, since nothing downstream can undo it.':
         '錄音會取代目前的音訊，並成為復原與指標的新基準。需要 kudio[audio]。每次錄音一完成就會檢查削波與音量 — 削波的錄音最好重錄，因為後續任何處理都無法挽回。',
-    'PyAudio device indices (CheckDevice)':
-        'PyAudio 裝置索引（CheckDevice）',
     'sounddevice device indices (kudio.list_devices)':
         'sounddevice 裝置索引（kudio.list_devices）',
     'No input devices found — is kudio[audio] installed?':
@@ -1564,6 +1562,8 @@ MESSAGES = {
         '開啟音訊…',
     'Opened files appear here.':
         '開過的檔案會列在這裡。',
+    'Drag to widen the list; double-click for the default width':
+        '拖拉可以加寬清單；雙擊回到預設寬度',
     'No markers. A sidecar file next to the audio is read when it opens.':
         '沒有標記。開檔時會一併讀取音訊旁的標記檔。',
     'Open audio files (Ctrl+O)':
@@ -1659,8 +1659,8 @@ MESSAGES = {
         '整段有 {}% 是靜音',
     'estimated SNR around {} dB — the noise floor is close to the content':
         '估計 SNR 約 {} dB — 底噪很接近內容',
-    # the same findings as kudio words them after 4.1: the band limit judged
-    # by its edge, and the sample grid
+    # kudio's findings on the band limit, judged by its edge, and on the
+    # sample grid
     'content stops at {} Hz, although a {} Hz file holds up to {} Hz — it was very likely {}, and the band above is empty':
         '內容到 {} Hz 就沒了，但 {} Hz 的檔案可以裝到 {} Hz — 很可能是{}，上面那段是空的',
     'upsampled from {} Hz (a codec that cuts there looks the same)':

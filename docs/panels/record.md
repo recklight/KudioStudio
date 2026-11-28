@@ -18,7 +18,7 @@ open.
 | Mode | kudio behind it | The button | While it runs |
 |---|---|---|---|
 | **fixed length** | `kudio.record`, on sounddevice | **● Record**, then **Recording…** | nothing to watch until the take returns |
-| **until stopped** | `kudio.StreamRecorder`, on PyAudio | **● Start**, then **■ Stop** | the level meter, the time so far, and the plots rolling |
+| **until stopped** | `kudio.StreamRecorder`, on sounddevice | **● Start**, then **■ Stop** | the level meter, the time so far, and the plots rolling |
 
 They answer different questions. A fixed length is one blocking call: you say
 how long up front, and nothing can be observed until it returns. That suits a
@@ -31,42 +31,35 @@ diagnosed, and the reason the second mode exists.
 `seconds` belongs to the fixed length, from 0.1 s to 3600 s. While an
 open-ended take runs, **Mode** and **monitor through** are locked.
 
-What each one needs:
+Both run on sounddevice, which the plain install brings in through
+`kudio[audio]`. On Linux it needs PortAudio's library, `libportaudio2`, which
+most desktop installs already have, and a sound server to connect to: in a
+container or on a CI runner with none, PortAudio does not start, and the
+status bar gives kudio's `DeviceError`, which says so.
 
-- A fixed length runs on sounddevice, which the plain install brings in.
-- An open-ended take runs on PyAudio. The plain install has it on Windows. On
-  Linux and macOS it is the `[audio]` extra, and since PyPI has no prebuilt
-  PyAudio there, pip compiles it: install PortAudio's headers first
-  (`sudo apt install portaudio19-dev`, or `brew install portaudio`). The
-  [Extras](../getting-started.md#extras) table has the command.
-- On Linux both need PortAudio's library, `libportaudio2`, which most desktop
-  installs already have.
-
-Without PyAudio the device list for **until stopped** holds one choice,
-**Last input device (PyAudio names no default)**, the status bar asks whether
-`kudio[audio]` is installed (that extra and `kudiostudio[audio]` both bring
-PyAudio in), and **● Start** names the missing package instead of recording.
+Without sounddevice the device list holds one choice, **System default**, the
+status bar asks whether `kudio[audio]` is installed, and **● Record** and
+**● Start** name the missing package instead of recording.
 
 ## Device, rate and channels
 
-**Device** lists the inputs for the mode on screen, and the line under it says
-which numbering it shows. The two backends number devices independently: an
-index from `kudio.list_devices` is a sounddevice index and means another
-device to PyAudio. So the list follows the mode, rather than one list whose
-numbers are right for only one of them, and each mode keeps its own choice:
-switching **Mode** goes back to the device last chosen in that mode, or to the
-first in its list, never to the same number from the other side. **Refresh
-devices** reads the list again, after you plug in a USB microphone for
-instance.
+**Device** lists the inputs by the numbers `kudio.list_devices` gives, which
+`kudio.record` and `kudio.StreamRecorder` both take, so one list serves both
+modes and the device chosen stays when **Mode** changes. Each input is named
+with its host API, since the same microphone is one device under MME, another
+under WASAPI and another under WDM-KS. **Refresh devices** reads the list
+again, after you plug in a USB microphone for instance.
 
-**System default** comes first. On a fixed length it is `device=None`, and
-sounddevice opens the input the system calls its default. On an open-ended
-take it is the index PyAudio gives for its default input, and the call above
-the buttons shows that number. Given no index, `kudio.StreamRecorder` opens the
-last input PyAudio lists, which need not be the one the system records from
-once a webcam or a line input is attached too. When PyAudio names no default
-input, the first choice reads **Last input device (PyAudio names no
-default)**, because that is what it then opens.
+**System default** comes first, and it is the input kudio takes when it is
+given none, `kudio.CheckDevice().default_input()`: the system's default input,
+or, when the system names none, the last input that opens and starts. A fixed
+length passes `device=None` and `kudio.record` works it out. An open-ended take
+works it out before it opens the device, so the panel can say which device the
+take is made on, and the call above the buttons says so. When the system names
+no default input, the first choice reads **Last input that starts (the system
+names no default)**, because that is what it then opens. A default input that
+does not start is an error the status bar gives, and no other microphone is
+taken in its place.
 
 `sr` takes any rate you type, and offers 48000, 44100, 32000, 22050, 16000
 and 8000; it starts at 16000.

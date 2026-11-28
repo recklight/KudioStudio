@@ -345,7 +345,7 @@ def test_a_take_that_lands_nothing_leaves_the_contour_where_it_was(studio, monke
     curve = studio.call("overlay")
     panel = studio.panel("record")
     panel._tick_loop = lambda: None
-    take = [record_tools.MODE_STREAM, 3, 16000, 1, None, ""]
+    take = [record_tools.MODE_STREAM, 3, 16000, 1, 0, ""]   # by index, not CheckDevice
     studio.call("record.record", take)
     assert studio.call("overlay") is None
     studio.call("record.record", take)          # Stop, with nothing captured

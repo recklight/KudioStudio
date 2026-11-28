@@ -6,10 +6,10 @@
 pip install kudiostudio
 ```
 
-KudioStudio needs Python 3.10 or newer, and kudio 4.2.0 or newer, which has
-every measure the [Metrics](panels/metrics.md) panel shows and every check
-the [Survey](panels/survey.md) panel runs, and writes the `.aif` that Save As
-offers; pip brings it along. The window is a page the program serves to itself, drawn through
+KudioStudio needs Python 3.10 or newer, and kudio 5.0 or newer, which
+computes the analysis, every measure the [Metrics](panels/metrics.md) panel
+shows and every check the [Survey](panels/survey.md) panel runs, and plays and
+records through sounddevice; pip brings it along. The window is a page the program serves to itself, drawn through
 [pywebview](https://pywebview.flowrl.com/) by the web view the system already
 has: WebView2 on Windows 10 and 11, WebKit on macOS.
 There is no GUI toolkit to install on those two.
@@ -31,11 +31,9 @@ unless you ask for it.
 
 | Extra | What it adds |
 |---|---|
-| `pip install "kudiostudio[eval]"` | STOI and SDR in the Metrics panel |
 | `pip install "kudio[pesq]"` | PESQ (ITU-T P.862), and the CSIG, CBAK and COVL built on it. It builds from source and needs a C compiler, and on Windows the MSVC Build Tools, so I keep it out of `[eval]` and `[all]`, which would otherwise fail to install without one |
 | `pip install "kudiostudio[dnsmos]"` | DNSMOS opinion scores. This installs onnxruntime; the model weights are not bundled, and the Metrics panel says where to get them |
 | `pip install "kudiostudio[enhance]"` | learned denoising, on PyTorch, through [kudioenhance](https://pypi.org/project/kudioenhance/). On Linux without an NVIDIA GPU, install the CPU-only PyTorch first; kudioenhance's README says how |
-| `pip install "kudiostudio[audio]"` | recording until you press Stop, on Linux and macOS. It needs PyAudio, which PyPI has prebuilt for Windows only, so elsewhere pip compiles it: install PortAudio's headers first (`sudo apt install portaudio19-dev`, or `brew install portaudio`). On Windows the plain install already has it |
 | `pip install "kudiostudio[all]"` | all of the above except PESQ |
 
 A panel that needs a missing extra says which one, rather than failing.

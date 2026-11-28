@@ -709,37 +709,32 @@ def test_a_backend_error_is_reported_and_stops_the_clock(monkeypatch):
     player.shutdown()
 
 
-def test_no_output_device_and_no_pyaudio_is_reported_not_raised(monkeypatch):
-    """A Linux box with sounddevice but no device to play on, and no PyAudio:
-    kudio.play_audio falls back from sounddevice to PyAudio and raises, where
-    a missing device on its own comes back as a message."""
+@pytest.mark.parametrize("why, said", [
+    ("no sounddevice", "DependencyError: 'sounddevice' is required"),
+    ("no sound server", "DeviceError: sounddevice is installed but PortAudio did not start")])
+def test_a_machine_that_cannot_play_is_reported_not_raised(monkeypatch, tmp_path, why, said):
+    """What kudio 5 does where nothing can play: without sounddevice play_audio
+    raises DependencyError, and on a Linux with no sound server importing it
+    raises PortAudioError, which kudio says as a DeviceError. Either is said at
+    once, by play() itself, and nothing is left playing."""
     import kudio.core.stream as stream
-    from kudio.exceptions import DependencyError
-
-    class NoDevice:
-        @staticmethod
-        def play(*args, **kwargs):
-            raise RuntimeError("Error querying device -1")
-
-        @staticmethod
-        def stop():
-            pass
-
-    def no_pyaudio():
-        raise DependencyError("PyAudio", extra="audio")
-
-    monkeypatch.setattr(player_module, "_sounddevice", lambda: NoDevice)
-    monkeypatch.setitem(sys.modules, "sounddevice", NoDevice)
-    monkeypatch.setattr(stream, "_pyaudio", no_pyaudio)
-    failed = threading.Event()
+    if why == "no sounddevice":
+        monkeypatch.setitem(sys.modules, "sounddevice", None)
+    else:
+        (tmp_path / "sounddevice.py").write_text(
+            "class PortAudioError(Exception):\n"
+            "    pass\n"
+            "raise PortAudioError(\"Error initializing PortAudio: Unanticipated host error "
+            "[PaErrorCode -9999]: 'PulseAudio_Initialize: Can't connect to server'\")\n")
+        monkeypatch.syspath_prepend(str(tmp_path))
+        monkeypatch.delitem(sys.modules, "sounddevice", raising=False)
     failures = []
-    player = Player(on_failed=lambda message: (failures.append(message), failed.set()))
+    player = Player(on_failed=failures.append)
 
-    player.play(np.zeros(16000, dtype=np.float32), 16000)
-    assert failed.wait(2.0)
-    assert len(failures) == 1 and "PyAudio" in failures[0]
+    assert player.play(np.zeros(16000, dtype=np.float32), 16000) is None
+    assert len(failures) == 1 and failures[0].startswith(said), failures
     assert player.playing is False
-    assert kudio.play_audio is stream.play_audio      # the real fallback ran
+    assert kudio.play_audio is stream.play_audio      # kudio's own, not a stand-in
     player.shutdown()
 
 
@@ -1200,7 +1195,7 @@ def _record(studio, chunks):
     at a time, then stopped and committed."""
     panel = studio.panel("record")
     panel._tick_loop = lambda: None          # ticked by hand below
-    take = [record_tools.MODE_STREAM, 3, SR, 1, None, ""]
+    take = [record_tools.MODE_STREAM, 3, SR, 1, 0, ""]   # by index, not CheckDevice
     studio.call("record.record", take)
     recorder = FakeRecorder.instances[-1]
     for chunk in chunks:

@@ -30,10 +30,11 @@ def studio(tmp_path, monkeypatch):
     monkeypatch.setattr(kudio, "StreamRecorder", FakeRecorder)
     # no inputs unless a test lists some, as on CI, so the page tests read
     # the same lists on a machine with a microphone
-    monkeypatch.setattr(kudio, "list_devices", lambda kind=None: [])
+    monkeypatch.setattr(kudio, "list_devices", FakeCheckDevice.list_devices)
     monkeypatch.setattr(kudio, "CheckDevice", FakeCheckDevice)
     monkeypatch.setattr(FakeCheckDevice, "inputs", [])
     monkeypatch.setattr(FakeCheckDevice, "default", None)
+    monkeypatch.setattr(FakeCheckDevice, "dead", ())
     monkeypatch.setattr(kudio, "play_audio", lambda y, rate=None, **_: None)
     s = Studio(prefs=Prefs(tmp_path / "window.json"), language="en")
     yield s
@@ -63,7 +64,9 @@ def _events(studio):
 
 
 def _start(studio, monitor=""):
-    return studio.call("record.record", [tools.MODE_STREAM, 3, 16000, 1, None, monitor])
+    # by an index: None is worked out by kudio.CheckDevice, which the tests of
+    # System default stand in for
+    return studio.call("record.record", [tools.MODE_STREAM, 3, 16000, 1, 0, monitor])
 
 
 def _page(studio, steps, record=()):
@@ -71,8 +74,7 @@ def _page(studio, steps, record=()):
     Record button gets the answers in *record*, one per press; call_text is
     answered with "" and read back from what the page asked for."""
     answers = {"describe": studio.call("record.describe"),
-               "devices [true]": studio.call("record.devices", [True]),
-               "devices [false]": studio.call("record.devices", [False]),
+               "devices": studio.call("record.devices"),
                "call_text": "", "record": list(record)}
     return run_page("panels/record.js", answers,
                     "const modes = answers.describe.modes;\n" + steps)
@@ -89,56 +91,86 @@ def test_the_call_follows_the_mode(studio):
         "kudio.record(seconds=2.5, sr=16000, channels=1, device=None)"
     assert studio.call("record.call_text", [True, 2.5, 44100, 2, 3]).startswith(
         "kudio.StreamRecorder(device=3, sr=44100, channels=2)")
+    # what the panel does with no device chosen, written so it runs as it is
+    assert studio.call("record.call_text", [True, 2.5, 16000, 1, None]).startswith(
+        "kudio.StreamRecorder(device=kudio.CheckDevice().default_input(), sr=16000")
 
 
-def test_an_empty_device_list_says_whether_the_backend_or_the_system_is_missing(
-        studio, monkeypatch):
-    """With PyAudio installed and no input offered -- a Windows with no
-    default recording device lists none under MME -- installing kudio[audio]
-    again changes nothing, so that is not what the status bar says."""
+def test_an_empty_device_list_says_why(studio, monkeypatch):
+    """No sounddevice is the extra to install. With sounddevice there, that
+    is not what the status bar says: a PortAudio that does not start says so
+    in its own words, and one that starts and lists no input is the system's
+    sound settings."""
+    from kudio.exceptions import DeviceError
     reported = []
     monkeypatch.setattr(studio.panel("record"), "report", reported.append)
-    specs = {"pyaudio": object(), "sounddevice": None}
+    specs = {"sounddevice": None}
     monkeypatch.setattr(tools.importlib.util, "find_spec", specs.get)
-    studio.call("record.devices", [True])
-    studio.call("record.devices", [False])
-    assert reported == [tools.NO_INPUTS.format("PyAudio"), tools.NO_BACKEND]
+    studio.call("record.devices")
+    specs["sounddevice"] = object()
+    studio.call("record.devices")
+
+    def no_server(kind=None):
+        raise DeviceError("sounddevice is installed but PortAudio did not start")
+
+    monkeypatch.setattr(kudio, "list_devices", no_server)
+    studio.call("record.devices")
+    assert reported == [tools.NO_BACKEND, tools.NO_INPUTS.format("sounddevice"),
+                        "DeviceError: sounddevice is installed but PortAudio did not start"]
 
 
 def test_a_device_is_listed_with_its_host_api(studio, monkeypatch):
-    class WithApis(FakeCheckDevice):
-        def system_devices(self):
-            return [{**d, "api": "Windows WDM-KS"} for d in super().system_devices()]
-
-    monkeypatch.setattr(kudio, "CheckDevice", WithApis)
-    monkeypatch.setattr(FakeCheckDevice, "inputs", [(7, "Microphone (USB Audio)")])
-    assert studio.call("record.devices", [True])["devices"][1] == \
-        ["[7] Microphone (USB Audio) (Windows WDM-KS)", 7]
+    monkeypatch.setattr(kudio, "list_devices", lambda kind=None: [
+        {"index": 7, "name": "Microphone (USB Audio)", "api": "Windows WDM-KS"}])
+    monkeypatch.setattr(FakeCheckDevice, "default", 7)
+    assert studio.call("record.devices")["devices"] == [
+        ["System default", None], ["[7] Microphone (USB Audio) (Windows WDM-KS)", 7]]
 
 
-def test_the_device_list_says_which_index_space_it_is_in(studio):
-    # the two backends number devices independently; the label has to say which
-    assert "PyAudio" in studio.call("record.devices", [True])["space"]
-    assert "sounddevice" in studio.call("record.devices", [False])["space"]
+def test_both_modes_take_the_numbers_kudio_list_devices_gives(studio):
+    assert studio.call("record.devices")["space"] == \
+        "sounddevice device indices (kudio.list_devices)"
 
 
-def test_system_default_opens_the_input_pyaudio_calls_its_default(studio, panel,
-                                                                   monkeypatch):
-    """Given no index, StreamRecorder opens the last input PyAudio lists --
-    here the line input, not the microphone the system records from."""
+@pytest.mark.parametrize("default, dead, taken", [(1, (), 1), (None, (), 4), (None, (4,), 1)],
+                         ids=["the system's default", "the last input", "the last that starts"])
+def test_system_default_is_the_input_kudio_takes_when_given_none(studio, panel, monkeypatch,
+                                                                 default, dead, taken):
+    """As kudio takes it when given none: the system's default input, or with
+    none the last input that opens and starts. A take until stopped is handed
+    the index, worked out before the device opens."""
     monkeypatch.setattr(FakeCheckDevice, "inputs", [(1, "Microphone Array"), (4, "Line In")])
-    monkeypatch.setattr(FakeCheckDevice, "default", 1)
-    devices = studio.call("record.devices", [True])["devices"]
-    assert devices == [["System default", 1], ["[1] Microphone Array", 1],
-                       ["[4] Line In", 4]]
+    monkeypatch.setattr(FakeCheckDevice, "default", default)
+    monkeypatch.setattr(FakeCheckDevice, "dead", dead)
+    asked = {}
+    monkeypatch.setattr(kudio, "record", lambda **kw: asked.update(kw) or np.zeros(160))
+    devices = studio.call("record.devices")["devices"]
+    assert [index for _, index in devices] == [None, 1, 4]
     studio.call("record.record", [tools.MODE_STREAM, 3, 16000, 1, devices[0][1], ""])
-    assert FakeRecorder.instances[-1].device == 1
+    assert FakeRecorder.instances[-1].device == taken
+    studio.call("record.record", [tools.MODE_STREAM, 3, 16000, 1, None, ""])     # stop
+    studio.call("record.record", [tools.MODE_FIXED, 0.01, 16000, 1, None])
+    assert studio.jobs.wait(10)
+    assert asked["device"] is None                   # kudio.record takes it itself
 
 
 def test_with_no_default_input_the_first_choice_says_what_it_opens(studio, monkeypatch):
     monkeypatch.setattr(FakeCheckDevice, "inputs", [(1, "Microphone Array"), (4, "Line In")])
-    label, index = studio.call("record.devices", [True])["devices"][0]
+    label, index = studio.call("record.devices")["devices"][0]
     assert index is None and label == tools.NO_DEFAULT_INPUT
+
+
+def test_a_default_input_that_does_not_start_is_said(studio, monkeypatch):
+    monkeypatch.setattr(FakeCheckDevice, "inputs", [(1, "Microphone Array")])
+    monkeypatch.setattr(FakeCheckDevice, "default", 1)
+    monkeypatch.setattr(FakeCheckDevice, "dead", (1,))
+    drain = _events(studio)
+    assert not studio.call("record.record",
+                           [tools.MODE_STREAM, 3, 16000, 1, None, ""])["streaming"]
+    said = [e["text"] for e in drain("message")]
+    assert said[-1] == ("Recording failed — DeviceError: the system's default input, "
+                        "device 1, does not start")
+    assert FakeRecorder.instances == []
 
 
 def test_the_page_opens_on_a_fixed_length_take(studio):
@@ -152,7 +184,7 @@ def test_the_page_opens_on_a_fixed_length_take(studio):
                     "streaming": False}
 
 
-def test_switching_to_stream_mode_changes_the_call_and_the_index_space(studio):
+def test_switching_to_stream_mode_changes_the_call_and_not_the_index_space(studio):
     seen = _page(studio, """
         await choose("Mode", modes[1]);
         seen.stream = { seconds_locked: box("seconds").input.disabled,
@@ -163,32 +195,24 @@ def test_switching_to_stream_mode_changes_the_call_and_the_index_space(studio):
     """)
     stream, fixed = seen["stream"], seen["fixed"]
     assert stream["seconds_locked"] is True and stream["streaming"] is True
-    assert "PyAudio" in stream["space"]
     assert fixed["seconds_locked"] is False and fixed["streaming"] is False
-    assert "sounddevice" in fixed["space"]
+    assert stream["space"] == fixed["space"] == "sounddevice device indices (kudio.list_devices)"
 
 
-def test_each_mode_remembers_its_own_device(studio, monkeypatch):
-    """The two backends number devices independently: here 3 is the USB
-    microphone to sounddevice and the line input to PyAudio. A choice must
-    not follow the mode across just because its number exists on the other
-    side."""
-    monkeypatch.setattr(kudio, "list_devices",
-                        lambda kind=None: [{"index": 3, "name": "USB microphone"}])
-    monkeypatch.setattr(FakeCheckDevice, "inputs", [(3, "Line In"), (5, "USB microphone")])
+def test_the_device_chosen_stays_when_the_mode_changes(studio, monkeypatch):
+    """Both modes number the devices as kudio.list_devices does, so device 3
+    is the same microphone in either, and choosing a mode leaves it chosen."""
+    monkeypatch.setattr(FakeCheckDevice, "inputs", [(3, "USB microphone"), (5, "Line In")])
     monkeypatch.setattr(FakeCheckDevice, "default", 5)
     seen = _page(studio, """
         await choose("Device", "3");
         await choose("Mode", modes[1]);
         seen.stream = { device: box("Device").value, call: lastCall()[4] };
-        await choose("Device", "3");
         await choose("Mode", modes[0]);
-        seen.fixed = box("Device").value;
-        await choose("Mode", modes[1]);
-        seen.stream_again = box("Device").value;
+        seen.fixed = { device: box("Device").value, call: lastCall()[4] };
     """)
-    assert seen["stream"] == {"device": "5", "call": 5}       # the system default
-    assert seen["fixed"] == "3" and seen["stream_again"] == "3"
+    assert seen["stream"] == {"device": "3", "call": 3}
+    assert seen["fixed"] == {"device": "3", "call": 3}
 
 
 def test_the_record_button_becomes_stop_and_the_mode_locks_while_a_take_runs(studio, panel):
@@ -443,7 +467,10 @@ def test_choosing_a_method_builds_a_stream_enhancer_at_the_takes_rate(studio, pa
     assert panel._enhancer.sr == FakeRecorder.instances[-1].sr
 
 
-def test_an_open_take_is_monitored_through_the_method_chosen_on_the_page(studio, panel):
+def test_an_open_take_is_monitored_through_the_method_chosen_on_the_page(studio, panel,
+                                                                         monkeypatch):
+    monkeypatch.setattr(FakeCheckDevice, "inputs", [(1, "Microphone Array")])
+    monkeypatch.setattr(FakeCheckDevice, "default", 1)
     seen = _page(studio, """
         await choose("Mode", modes[1]);
         const monitor = box("monitor through");

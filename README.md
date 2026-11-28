@@ -29,7 +29,7 @@ pip install kudiostudio
 kudiostudio
 ```
 
-KudioStudio needs Python 3.10 or newer and kudio 4.2.0 or newer, which pip
+KudioStudio needs Python 3.10 or newer and kudio 5.0 or newer, which pip
 installs with it. The window is drawn by the web view the
 system already has, through [pywebview](https://pywebview.flowrl.com/):
 WebView2 on Windows 10 and 11, WebKit on macOS. Linux needs GTK or Qt for
@@ -41,11 +41,9 @@ The heavy parts are extras:
 
 | Extra | Adds |
 |---|---|
-| `pip install "kudiostudio[eval]"` | STOI and SDR |
 | `pip install "kudio[pesq]"` | PESQ, and CSIG, CBAK and COVL, which are built on it. It builds from source and needs a C compiler, so it is in neither `[eval]` nor `[all]` |
 | `pip install "kudiostudio[dnsmos]"` | DNSMOS opinion scores (the weights are not bundled) |
 | `pip install "kudiostudio[enhance]"` | learned denoising on PyTorch, through [kudioenhance](https://pypi.org/project/kudioenhance/) |
-| `pip install "kudiostudio[audio]"` | recording until you press Stop, on Linux and macOS (PyAudio; Windows has it already) |
 | `pip install "kudiostudio[all]"` | all of the above except PESQ |
 
 ```bash

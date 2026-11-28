@@ -43,7 +43,6 @@ from __future__ import annotations
 import calendar
 import csv
 import importlib.util
-import inspect
 import logging
 import math
 import os
@@ -163,10 +162,6 @@ class SurveyRow:
                 and self.voice > self.voice_control + VOICE_MARGIN)
 
 
-def _vad_takes_band() -> bool:
-    return "band" in inspect.signature(kudio.vad).parameters
-
-
 def scrambled(y: np.ndarray, seed: int = 0) -> np.ndarray:
     """*y* with the phase of every bin drawn at random: the same spectrum,
     and nothing that rises and falls the way speech does."""
@@ -231,7 +226,7 @@ def voice_share(y: np.ndarray, sr: int, detector: str = "kudio") -> Tuple[float,
         return silero_ratio(y, sr), silero_ratio(scrambled(y), sr)
     if detector != "kudio":
         raise ValueError(f"no voice detector {detector!r}")
-    kwargs = {"band": VOICE_BAND} if _vad_takes_band() and sr / 2 > VOICE_BAND[0] else {}
+    kwargs = {"band": VOICE_BAND} if sr / 2 > VOICE_BAND[0] else {}
     return (kudio.speech_ratio(y, sr, **kwargs),
             kudio.speech_ratio(scrambled(y), sr, **kwargs))
 
@@ -249,20 +244,18 @@ def survey_file(path: str, *, clip_run: int = 3, lines: bool = True, voice: bool
         return row, None
     y = np.asarray(y, dtype=np.float32)
     row.sr, row.seconds = int(sr), len(y) / sr
-    kwargs = {"clip_run": clip_run} if "clip_run" in inspect.signature(
-        kudio.audio_report).parameters else {}
-    report = kudio.audio_report(y, sr, **kwargs)
+    report = kudio.audio_report(y, sr, clip_run=clip_run)
     row.peak_dbfs = report.peak_dbfs
     row.rms_dbfs = report.rms_dbfs
     row.clipped = int(report.clipped_samples)
-    row.full_scale = int(getattr(report, "full_scale_samples", -1))
-    row.grid_bits = float(getattr(report, "grid_bits", float("nan")))
+    row.full_scale = int(report.full_scale_samples)
+    row.grid_bits = float(report.grid_bits)
     row.band_limited = bool(report.band_limited)
-    row.band_edge_hz = float(getattr(report, "band_edge_hz", float("nan")))
-    row.source_rates = tuple(getattr(report, "source_rates", ()))
+    row.band_edge_hz = float(report.band_edge_hz)
+    row.source_rates = tuple(report.source_rates)
     row.problems = list(report.problems())
     finite = not report.non_finite_samples
-    if lines and finite and hasattr(kudio, "tonal_lines"):
+    if lines and finite:
         found = kudio.tonal_lines(y, sr)
         row.lines = len(found.lines)
         if found.strongest is not None:
@@ -441,8 +434,7 @@ def cells(row: SurveyRow, shown_name: str) -> List[str]:
         rates = " or ".join(str(r) for r in row.source_rates)
         band = f"{row.band_edge_hz:.0f} Hz" + (f" ({rates} Hz)" if rates else "")
     else:
-        # a kudio that reports the edge says so when there is none; 4.1 does not
-        band = "none" if row.full_scale >= 0 else "—"
+        band = "none"
     if row.repeats:
         joined = "repeat"
     elif math.isfinite(row.join_ratio):

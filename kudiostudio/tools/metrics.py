@@ -4,7 +4,7 @@
 `kudio.audio_report` needs nothing to compare against and always works, and
 neither do SRMR and WADA-SNR. The reference metrics -- SNR / SI-SDR /
 segmental SNR, Hu and Loizou's measures, the log-spectral distance, NCM and
-CSII in numpy and scipy, STOI and BSS-SDR from `kudio[eval]`, PESQ and the
+CSII in numpy and scipy, STOI and BSS-SDR, which kudio computes itself, PESQ and the
 CSIG / CBAK / COVL built on it from `kudio[pesq]` -- need the clean signal
 beside the degraded one, which a synthetic dataset has and a real recording
 never does.
@@ -57,13 +57,12 @@ DNSMOS_TIP = ("ITU-T P.835: what a listener would say, with no reference.\n"
               "Needs onnxruntime and the DNS-Challenge weights, which kudio\n"
               "does not ship.")
 
-#: Which extra installs each back-end. PESQ has its own because it builds
-#: from source, so it is deliberately not in [eval] or [all].
+#: What installs a back-end that can be missing. STOI and SDR are kudio's
+#: own; PESQ has an extra of its own because it builds from source, so it is
+#: deliberately not in [eval] or [all].
 INSTALL_HINT = {
     "PESQ": 'pip install "kudio[pesq]" (builds from source: needs a C '
             'compiler — on Windows, the MSVC Build Tools)',
-    "STOI": 'pip install "kudio[eval]"',
-    "SDR": 'pip install "kudio[eval]"',
 }
 
 BLIND_TIP = ("Two more things a recording can say about itself.\n\n"
@@ -144,12 +143,9 @@ def speech_note(sr: int) -> Rows:
     return [("Note", SPEECH_ONLY.format(int(sr)))] if int(sr) > SPEECH_RATE else []
 
 
-def _band_limit(report) -> Optional[str]:
-    """The band-limit row, from the fields a kudio after 4.1 adds; None
-    with one that has not got them."""
-    edge = getattr(report, "band_edge_hz", None)
-    if edge is None:
-        return None
+def _band_limit(report) -> str:
+    """The band-limit row: none, or the edge and what it most likely is."""
+    edge = report.band_edge_hz
     if not report.band_limited:
         return "none found"
     rates = " or ".join(str(r) for r in report.source_rates)
@@ -197,8 +193,7 @@ def inspect_rows(report, lines=None) -> Tuple[Rows, List[str]]:
         ("Loudness (BS.1770)", lufs),
         ("Clipped samples", f"{report.clipped_samples} "
                             f"({report.clipped_ratio * 100:.3f}%)"
-                            + (f", {report.full_scale_samples} at full scale"
-                               if hasattr(report, "full_scale_samples") else "")),
+                            + f", {report.full_scale_samples} at full scale"),
         ("DC offset", f"{report.dc_offset:+.5f}"),
         ("Silence", f"{report.silence_ratio * 100:.1f}%"),
         ("Noise floor", f"{report.noise_floor_dbfs:+.2f} dBFS"),
@@ -206,13 +201,10 @@ def inspect_rows(report, lines=None) -> Tuple[Rows, List[str]]:
         ("Bandwidth", f"{report.bandwidth_hz:.0f} Hz of "
                       f"{report.sr / 2:.0f} Hz available"),
     ]
-    band = _band_limit(report)
-    if band is not None:
-        rows.append(("Band limit", band))
-    if hasattr(report, "grid_bits"):
-        rows.append(("Sample grid", f"{report.grid_bits:.1f} bits (steps of "
-                                    f"{report.sample_step * 32768:g} at 16 bits)"
-                     if report.sample_step > 0 else "not judged (float or processed audio, or fewer than 16 different values)"))
+    rows.append(("Band limit", _band_limit(report)))
+    rows.append(("Sample grid", f"{report.grid_bits:.1f} bits (steps of "
+                                f"{report.sample_step * 32768:g} at 16 bits)"
+                 if report.sample_step > 0 else "not judged (float or processed audio, or fewer than 16 different values)"))
     rows += lines_rows(lines)
     rows += speech_note(report.sr)
     return rows, list(report.problems())
@@ -514,13 +506,13 @@ def optional_rows(result: Sequence, pesq_label: str, available: Dict[str, bool],
 
 
 def availability(available: Dict[str, bool]) -> str:
-    """One line on which back-ends are there, and the extra for each missing
-    one -- a single `kudio[eval]` for all three would be a dead end for
-    PESQ, which that extra does not carry."""
+    """One line on which back-ends are there, and what installs each missing
+    one."""
     missing = [n for n, ok in available.items() if not ok]
     if not missing:
         return "PESQ, STOI and SDR back-ends available."
-    return "  ·  ".join(f"{name} unavailable — {INSTALL_HINT[name]}" for name in missing)
+    return "  ·  ".join(f"{name} unavailable — {INSTALL_HINT.get(name, 'pip install kudio')}"
+                       for name in missing)
 
 
 __all__ = ["ALIGN_TIP", "BLIND_TIP", "CSII_LEVELS", "CSII_MIN_RATE", "DNSMOS_TIP",

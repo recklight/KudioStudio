@@ -586,7 +586,7 @@ def test_the_composite_row_says_why_it_has_no_ratings(monkeypatch):
         ("CSIG / CBAK / COVL", "n/a — too loud to compute in float64")]
 
 
-# ------------------------------------------- what a kudio after 4.1 adds
+# ------------------------------- the band limit, the sample grid and the lines
 
 def _report(**changes):
     from kudio.core.report import AudioReport
@@ -597,11 +597,6 @@ def _report(**changes):
     return AudioReport(**{**clip, **changes})
 
 
-needs_new_report = pytest.mark.skipif(
-    not hasattr(kudio, "tonal_lines"), reason="the kudio installed has no band edge or grid")
-
-
-@needs_new_report
 @pytest.mark.parametrize("changes, shown", [
     (dict(), "none found"),
     (dict(band_limited=True, band_edge_hz=3816.0, source_rates=(8000,)),
@@ -617,7 +612,6 @@ def test_the_band_limit_has_a_row_of_its_own(changes, shown):
     assert dict(rows)["Band limit"] == shown
 
 
-@needs_new_report
 def test_the_sample_grid_and_the_full_scale_count_are_in_the_table():
     rows = dict(metrics.inspect_rows(_report(sample_step=16 / 32768, grid_bits=12.0,
                                              clipped_samples=20, clipped_ratio=0.001,
@@ -628,7 +622,6 @@ def test_the_sample_grid_and_the_full_scale_count_are_in_the_table():
         "not judged (float or processed audio, or fewer than 16 different values)")
 
 
-@needs_new_report
 def test_a_hum_shows_as_lines_and_a_comb(studio):
     sr = 48000
     t = np.arange(2 * sr) / sr
