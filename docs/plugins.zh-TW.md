@@ -221,7 +221,9 @@ self.session.set_audio(out, sr, undo_label="halve", keep_original=True,
 供 A/B 比較與「還原為原始音訊」使用。`code` 是這一步的 Python 寫法，給
 [匯出的腳本](editing.md#your-edits-as-a-script)用：執行時 `y` 與 `sr` 已經綁定，`np` 與 `kudio`
 已經匯入，結果留在 `y`。沒有 `code` 的編輯照樣可以復原，但匯出的腳本會在那一步以 `raise` 停下，
-而不是少了這一步就寫出檔案。
+而不是少了這一步就寫出檔案。「錄音」面板正在錄音時，`set_audio` 會丟出
+`kudiostudio.session.RecordingError`；視窗會把它換成狀態列的一句話，面板不必自己處理。
+有自己的讀數要還原時，接住、改回來之後再丟出去。
 
 ### 頁面這一半 {#the-page-half}
 
@@ -272,7 +274,7 @@ export async function mount(root, ctx) {
 | `state()` | 視窗最新的狀態 |
 | `status(text, warn)` | 從頁面本身在狀態列寫一行 |
 | `view` | 蓋在圖上的一層，見下文 |
-| `dialogs` | 視窗的提示框：`ask`、`askNumber`、`confirm` 與 `choosePath`，以及 `confirmReplace({ title, submit })`，也就是有東西要取代目前開啟的音訊之前，視窗會問的那個問題；`state().unsaved` 為 true 時就先問它 |
+| `dialogs` | 視窗的提示框：`ask`、`askNumber`、`confirm` 與 `choosePath`，以及 `confirmReplace({ title, submit })`，也就是有東西要取代目前開啟的音訊之前，視窗會問的那個問題；`state().unsaved` 為 true 時就先問它。`confirmRevert(state())` 是還原為原始音訊之前的那一個；呼叫 `window("revert")` 之前先問它，指令本身不會問。兩個的焦點都在「取消」 |
 | `id` | 面板的 `id` |
 
 `mount` 回傳它要被呼叫的 hook，以下任選：

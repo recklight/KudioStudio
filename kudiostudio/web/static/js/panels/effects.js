@@ -26,7 +26,9 @@ export async function mount(root, ctx) {
   });
   const apply = ui.button("Apply", { primary: true, onClick: () => run("apply") });
   const undo = ui.button("Undo", { onClick: () => ctx.window("undo") });
-  const revert = ui.button("Revert to original", { onClick: () => ctx.window("revert") });
+  const revert = ui.button("Revert to original", {
+    onClick: async () => { if (await ctx.dialogs.confirmRevert(ctx.state())) ctx.window("revert"); },
+  });
 
   box.body.append(top.el, paramsHolder, extra, call, ui.buttons(preview, apply, undo, revert));
   root.append(box.el, ui.hint("Applies to the selected range when there is a selection, otherwise to the whole clip. Every Apply is undoable — Preview does not change anything at all."));

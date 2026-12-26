@@ -383,10 +383,11 @@ def test_with_the_question_off_unsaved_audio_is_replaced_without_one():
     seen = _settings_page("""
 settings.applyOptions({ zoom: 1, ui_font: "", mono_font: "", spectrum_map: "inferno",
                         ask_before_replacing: false });
-const answer = await dialogs.confirmReplace({ title: "Open another file?", submit: "Open" });
-console.log(JSON.stringify(answer));
+console.log(JSON.stringify([
+  await dialogs.confirmReplace({ title: "Open another file?", submit: "Open" }),
+  await dialogs.confirmRevert({ unsaved: true, has_history: true })]));
 """)
-    assert seen is True
+    assert seen == [True, True]
 
 
 def test_ctrl_plus_and_minus_step_through_the_sizes():

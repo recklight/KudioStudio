@@ -204,6 +204,18 @@ _DIGEST_FUNCTION = [
 ]
 
 
+class RecordingError(RuntimeError):
+    """The audio was to be changed while a take is being recorded.
+
+    The take replaces it when it lands, with no way back to the change, so the
+    change is refused rather than lost.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("The audio cannot be changed while recording — stop the "
+                         "recording first, or wait for it to end.")
+
+
 class AudioSession:
     """Current audio + edit history, shared by the whole application.
 
@@ -257,6 +269,10 @@ class AudioSession:
         #: one it was read from, and each one saved since, by resolved path,
         #: with the history's length then and its last step
         self._held: Dict[str, Tuple[int, Optional[EditStep]]] = {}
+        #: a take is being recorded: `set_audio`, `undo`, `redo` and `revert`
+        #: raise `RecordingError`. Only the Record panel sets it, and it
+        #: clears it before it hands its take over.
+        self.recording = False
 
     # ---------------------------------------------------------------- state
 
@@ -306,9 +322,10 @@ class AudioSession:
         it was opened or last saved, or a take never written anywhere.
 
         Undo back to a point a file holds counts as saved, and a file saved
-        over stops holding what it held before.
+        over stops holding what it held before. A clip cut down to nothing is
+        an edit like any other: undo still has the audio.
         """
-        if not self.has_audio:
+        if self._y is None:
             return False
         depth, last = self._point()
         return not any(d == depth and step is last for d, step in self._held.values())
@@ -359,7 +376,10 @@ class AudioSession:
         see :class:`EditStep` -- and goes into the history beside
         *undo_label*. An edit without it is still undoable, but the script
         export can only say that it does not know how to repeat it.
+
+        Raises `RecordingError` while a take is being recorded.
         """
+        self._refuse_while_recording()
         if undo_label and self.has_audio:
             self._push_undo(undo_label, self._stored_as(code, y))
         if not keep_original:
@@ -374,6 +394,10 @@ class AudioSession:
             # point at moments that no longer exist
             self._set_markers(())
         self._apply(y, sr, name or self._name)
+
+    def _refuse_while_recording(self) -> None:
+        if self.recording:
+            raise RecordingError
 
     def _apply(self, y: np.ndarray, sr: int, name: str) -> None:
         y = np.asarray(y)
@@ -412,6 +436,7 @@ class AudioSession:
         return f"{code}\ny = np.asarray(y, dtype=np.float32)"
 
     def undo(self) -> bool:
+        self._refuse_while_recording()
         if not self._undo:
             return False
         y, sr, label, markers = self._undo.pop()
@@ -428,6 +453,7 @@ class AudioSession:
         """Put back the edit the last undo took out: its audio, its markers
         and its step in the history, the same step object, so a file saved
         after that edit holds the audio again."""
+        self._refuse_while_recording()
         if not self._redo:
             return False
         y, sr, label, markers, step = self._redo.pop()
@@ -441,6 +467,7 @@ class AudioSession:
 
     def revert(self) -> bool:
         """Drop every edit and go back to the audio as it was loaded."""
+        self._refuse_while_recording()
         if self._original is None:
             return False
         y, sr = self._original
@@ -781,6 +808,7 @@ class AudioSession:
 
     def cut(self, *, crossfade_ms: Optional[float] = None) -> bool:
         """Copy the selection, then remove it."""
+        self._refuse_while_recording()          # before the clipboard is written over
         if not self.copy():
             return False
         seconds = self.clipboard_duration()

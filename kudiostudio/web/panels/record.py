@@ -9,6 +9,7 @@ changes only what is shown, never what is recorded.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from functools import partial
@@ -99,19 +100,20 @@ class RecordPanel(WebPanel):
         """Fixed length: record and commit. Until stopped: start, or stop
         the take already running -- the same button."""
         sr, channels = int(sr), int(channels)
-        if mode == tools.MODE_STREAM:
-            if self._recorder is not None:
-                self._stop_stream()
-            else:
-                self._start_stream(sr, channels, device, monitor)
-            return self.info()
-        seconds = float(seconds)
-        self.report(f"Recording {seconds:g}s at {sr} Hz …")
-        if not self.start_job("Recording…", kudio.record, seconds=seconds, sr=sr,
-                              channels=channels, device=device,
-                              on_done=lambda y: self._finished(y, sr),
-                              on_failed=self._failed):
+        if self.streaming and mode == tools.MODE_STREAM:
+            self._stop_stream()
+        elif self.streaming or self.busy:
+            # two at once, and the first to end unlocks the clip under the other
             self.report("A recording is already in progress.")
+        elif mode == tools.MODE_STREAM:
+            self._start_stream(sr, channels, device, monitor)
+        else:
+            seconds = float(seconds)
+            self.report(f"Recording {seconds:g}s at {sr} Hz …")
+            self.start_job("Recording…", kudio.record, seconds=seconds, sr=sr,
+                           channels=channels, device=device,
+                           on_done=lambda y: self._finished(y, sr), on_failed=self._failed)
+            self.session.recording = True
         return self.info()
 
     def _start_stream(self, sr: int, channels: int, device, monitor: str) -> None:
@@ -126,6 +128,7 @@ class RecordPanel(WebPanel):
             self._recorder = None
             self._failed(f"{type(e).__name__}: {e}")
             return
+        self.session.recording = True
         self._enhancer = None
         if monitor:
             try:
@@ -197,6 +200,14 @@ class RecordPanel(WebPanel):
         return clean
 
     def _stop_stream(self) -> None:
+        # still a recording until the take is in: a window closed before that
+        # would lose it without a question
+        try:
+            self._land_stream()
+        finally:
+            self.session.recording = False      # however it went, or the clip stays locked
+
+    def _land_stream(self) -> None:
         recorder, self._recorder = self._recorder, None
         self._enhancer = None
         self._stopping.set()
@@ -206,18 +217,24 @@ class RecordPanel(WebPanel):
                 y = recorder.stop()
             except Exception as e:  # noqa: BLE001
                 failed = f"{type(e).__name__}: {e}"
+                with contextlib.suppress(Exception):
+                    y = recorder.take()         # what had arrived until then
         # the device before the plots: whether audio is about to land decides
         # if the page keeps the last live picture for it or goes back to the clip
         self.studio.monitor.stop(landed=y.size > 0)
         self.publish(info=self.info(), meter=tools.METER_FLOOR_DB, elapsed=0.0)
-        if failed:
+        if y.size:
+            self._finished(tools.mono(y), recorder.sr)
+            if failed:
+                self.report(f"The device failed as the recording stopped, and the "
+                            f"{len(y) / recorder.sr:.2f} s it had were kept — {failed}")
+        elif failed:
             self._failed(failed)
-        elif y.size:
-            self._finished(y, recorder.sr)
         elif recorder is not None:
             self.report("Nothing was captured — check the input device.")
 
     def _finished(self, y: np.ndarray, sr: int) -> None:
+        self.session.recording = False
         y = tools.mono(y)                   # keep the session mono
         self.session.set_audio(y, sr, name="recording")
         self.report(f"Recorded {len(y) / sr:.2f}s at {sr} Hz.")
@@ -236,6 +253,7 @@ class RecordPanel(WebPanel):
         self.publish(info=self.info())
 
     def _failed(self, message: str) -> None:
+        self.session.recording = False
         self.report(f"Recording failed — {message}")
         self.publish(info=self.info())
 

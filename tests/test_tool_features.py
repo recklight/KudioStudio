@@ -242,6 +242,23 @@ console.log(JSON.stringify(sent("call_text").slice(before)));
     assert "shape='cosine'" in studio.call("effects.call_text", asked[-1])
 
 
+def test_revert_in_the_effects_panel_asks_as_the_window_does(studio):
+    ran = _page("js/panels/effects.js", studio.call("effects.describe"), """
+const asked = [], ran = [];
+let answer;
+ctx.state = () => "the window's state";
+ctx.window = (name) => ran.push(name);
+ctx.dialogs.confirmRevert = async (state) => { asked.push(state); return answer; };
+const revert = find("button").find((b) => b.textContent === "Revert to original");
+for (answer of [false, true]) {
+  revert.fire("click");
+  await settle();
+}
+console.log(JSON.stringify([asked, ran]));
+""")
+    assert ran == [["the window's state"] * 2, ["revert"]]
+
+
 def _save_offered(info, then):
     """Whether the page's Save segments… can be pressed with *info* shown,
     and once each of *then* has arrived after it."""

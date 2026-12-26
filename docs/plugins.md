@@ -244,7 +244,11 @@ self.session.set_audio(out, sr, undo_label="halve", keep_original=True,
 [exported script](editing.md#your-edits-as-a-script): it runs with `y` and
 `sr` bound and `np` and `kudio` imported, and leaves its result in `y`. An
 edit without it can still be undone, but the exported script stops at that
-step with a `raise` rather than write a file without it.
+step with a `raise` rather than write a file without it. While the Record panel
+is recording, `set_audio` raises `kudiostudio.session.RecordingError`, which the
+window turns into a line in the status bar, so a panel need not catch it,
+unless it has a readout of its own to put back; then catch it and raise it
+again.
 
 ### The page half
 
@@ -297,7 +301,7 @@ nothing: everything it needs comes in `ctx`, and since it is loaded from
 | `state()` | the window's latest state |
 | `status(text, warn)` | a line in the status bar from the page itself |
 | `view` | a layer over the plots, below |
-| `dialogs` | the window's prompts: `ask`, `askNumber`, `confirm` and `choosePath`, and `confirmReplace({ title, submit })`, the question the window asks before something replaces the open clip; ask it when `state().unsaved` is true |
+| `dialogs` | the window's prompts: `ask`, `askNumber`, `confirm` and `choosePath`, and `confirmReplace({ title, submit })`, the question the window asks before something replaces the open clip; ask it when `state().unsaved` is true. `confirmRevert(state())` is the one before Revert to original; ask it before `window("revert")`, which does not ask. Cancel has the focus in both |
 | `id` | the panel's `id` |
 
 `mount` returns the hooks it wants called, any of:

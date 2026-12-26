@@ -63,7 +63,7 @@ export async function mount(root, ctx) {
   const table = ui.button("Show the table", { onClick: openTable });
   const toList = ui.button("Put these in the Files list", {
     tip: "The files on show replace the Files list, to go through one by one with the arrow keys.",
-    onClick: () => ctx.call("to_files"),
+    onClick: () => replaceClip("to_files"),
   });
   const exportCsv = ui.button("Export CSV…", { onClick: exportRows });
   const spectraButton = ui.button("Folder spectra", {
@@ -85,6 +85,16 @@ export async function mount(root, ctx) {
   });
   grid.classList.add("survey-table");
   let current = info;
+  let unsaved = false;          // the window's word: opening a take would lose audio
+
+  /** Run a command that puts another file in the window, after the question
+   *  File → Open asks when the open clip holds something no file does. */
+  async function replaceClip(name, args) {
+    if (unsaved && !(await ctx.dialogs.confirmReplace({
+      title: t("Open another file?"), submit: t("Open"),
+    }))) return;
+    await ctx.call(name, args);
+  }
 
   async function start() {
     const args = [source.value || "", Number(clipRun.value), lines.value, voice.value,
@@ -202,7 +212,7 @@ export async function mount(root, ctx) {
         xTicks: clockTicks, xTick: clockTick,
         xRead: (v) => clockText(v, { millis: true }),
         yRead: (v) => (v === null ? "—" : `${v.toFixed(memory.metric === "Lines" ? 0 : 1)}${unit}`),
-        onPick: (i, j) => ctx.call("open_path", [series[i].paths[j]]),
+        onPick: (i, j) => replaceClip("open_path", [series[i].paths[j]]),
       }));
       summary.show(t(got.summary), "ok");
     }
@@ -215,8 +225,10 @@ export async function mount(root, ctx) {
     grid.setRows(current.rows.map((row) => row.map((cell, i) => (i ? t(cell) : cell))),
                  current.flags.map((f) => (f ? "warn" : "")));
     grid.setSorted(...(current.sort ?? [-1, false]));
+    // by path: a survey that ends while the question is up brings other rows
+    const { paths } = current;
     [...grid.body.children].forEach((tr, i) => {
-      tr.addEventListener("click", () => ctx.call("open_row", [i]));
+      tr.addEventListener("click", () => replaceClip("open_path", [paths[i]]));
     });
   }
 
@@ -245,6 +257,7 @@ export async function mount(root, ctx) {
   show(info);
 
   return {
+    state(s) { unsaved = Boolean(s.unsaved); },
     event(e) { if (e.info) show(e.info); },
     busy(on) { busy(on); },
     progress(text) { progress.show(t(text)); },

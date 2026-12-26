@@ -29,7 +29,7 @@ pip install kudiostudio
 kudiostudio
 ```
 
-KudioStudio needs Python 3.10 or newer and kudio 5.0 or newer, which pip
+KudioStudio needs Python 3.10 or newer and kudio 5.0.1 or newer, which pip
 installs with it. The window is drawn by the web view the
 system already has, through [pywebview](https://pywebview.flowrl.com/):
 WebView2 on Windows 10 and 11, WebKit on macOS. Linux needs GTK or Qt for

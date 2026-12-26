@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence
 
 import kudio
-from kudiostudio import __version__, i18n, plugins, theme
+from kudiostudio import __version__, plugins, theme
 from kudiostudio.desktop import set_windows_app_id
 from kudiostudio.web.server import LocalServer
 from kudiostudio.web.studio import Prefs, Studio
@@ -88,15 +88,68 @@ def _waiting_for(studio: Studio) -> List[str]:
     around the names, and a list of them joined here is nothing it could
     hold. Chinese lists its names with 、, not a comma.
     """
-    names = []
-    for owner, _ in studio.jobs.running():
-        panel = studio.panel(owner)
-        names.append(i18n.translate(panel.title if panel is not None else owner,
-                                    studio.language))
+    names = [studio.title_of(owner) for owner, _ in studio.jobs.running()]
     if len(names) < 2:
         return names
     comma = "、" if studio.language == "zh_TW" else ", "
     return [comma.join(names[:-1]), names[-1]]
+
+
+#: closing again this soon after the question is the second half of a double
+#: click on the X, in seconds; Windows takes up to 0.9 s for one
+DOUBLE_CLICK_S = 1.0
+
+
+def _bring_back(window) -> bool:
+    """The window in front of the others; True if it was minimized.
+
+    Windows only, and Windows may flash the taskbar button instead while
+    another program is being used. pywebview's restore() is no use here: a
+    window that was maximized before comes back smaller.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        hwnd = ctypes.c_void_p(window.native.Handle.ToInt64())
+        minimized = bool(user32.IsIconic(hwnd))
+        if minimized:
+            user32.ShowWindow(hwnd, 9)          # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+        return minimized
+    except Exception as e:  # noqa: BLE001 - the question is asked all the same
+        log.debug("the window was not brought back: %s", e)
+        return False
+
+
+def _asks_first(studio: Studio, window) -> bool:
+    """Whether the window stays open for the page to ask about unsaved audio,
+    or about the take being recorded.
+
+    The page answers with `Studio.quit` or `Studio.stay`. One that hangs does
+    neither, so closing the window again, with the question still open, closes
+    it -- unless it was minimized, and the question with it.
+    """
+    recording = studio.session.recording
+    if (studio.quit_anyway or not studio.options["ask_before_replacing"]
+            or not (recording or studio.session.has_unsaved_audio())):
+        return False
+    minimized = _bring_back(window)
+    if studio.quit_asked is None:
+        studio.events.publish("closing", recording=recording)
+    elif not minimized:
+        return time.monotonic() - studio.quit_asked < DOUBLE_CLICK_S
+    studio.quit_asked = time.monotonic()
+    return True
+
+
+def _close(studio: Studio, window) -> None:
+    """Close the window as its X does. pywebview's destroy() sends the
+    ``closing`` event on Windows and Linux; on macOS it closes without one, so
+    what that event asks is asked here."""
+    if sys.platform != "darwin" or close_when_idle(studio, window):
+        window.destroy()
 
 
 def close_when_idle(studio: Studio, window) -> bool:
@@ -105,11 +158,13 @@ def close_when_idle(studio: Studio, window) -> bool:
     A kudio call cannot be stopped half-way, and a process that exits under
     a running Batch leaves its output tree half-written. So closing waits:
     the window stays, says what it is waiting for, and closes itself when
-    the last job ends.
+    the last job ends -- unless that job, or an edit before it, left audio
+    that no file holds: then the page asks first (`_asks_first`), as it does
+    in an open-ended take, which is no job and would be lost.
     """
     names = _waiting_for(studio)
     if not names:
-        return True
+        return not _asks_first(studio, window)
     if len(names) == 1:
         studio.say(f"Quitting when {names[0]} finishes — a running job cannot be "
                    f"stopped half-way.")
@@ -119,10 +174,37 @@ def close_when_idle(studio: Studio, window) -> bool:
 
     def later() -> None:
         studio.jobs.wait()
-        window.destroy()
+        # the X pressed twice during the job is two of these, and the second
+        # would close the window over the question the first one asked, unless
+        # that has been answered with yes
+        if studio.quit_anyway or studio.quit_asked is None:
+            _close(studio, window)
 
     threading.Thread(target=later, name="close-when-idle", daemon=True).start()
     return False
+
+
+def take_drops(studio: Studio, window) -> None:
+    """Hand what is dropped on the window to the page, with its paths.
+
+    pywebview tells the paths to a listener on this side and never to the
+    page, and the page is what asks before an unsaved clip is replaced. So
+    they go to it as an event, and it opens them with ``open_dropped``.
+
+    A name with ``%41`` or the like in it comes without a path, or in a folder
+    named so with the path of something else, since pywebview unquotes both.
+    Those go along by name, to be said.
+    """
+    def dropped(event) -> None:
+        files = event["dataTransfer"].get("files", [])
+        placed = [f for f in files
+                  if f.get("pywebviewFullPath") and Path(f["pywebviewFullPath"]).exists()]
+        if files:
+            studio.events.publish(
+                "dropped", paths=[f["pywebviewFullPath"] for f in placed],
+                unplaced=[f["name"] for f in files if f not in placed])
+
+    window.dom.document.events.drop += dropped
 
 
 def dress_native_window(window) -> None:
@@ -259,9 +341,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 width=WINDOW_SIZE[0], height=WINDOW_SIZE[1], min_size=MIN_SIZE,
                 background_color=theme.BASE_COLOR, text_select=False)
             studio.dialogs = WindowDialogs(window)
-            studio.close_window = window.destroy
+            studio.close_window = lambda: _close(studio, window)
             window.events.shown += lambda: dress_native_window(window)
             window.events.closing += lambda: close_when_idle(studio, window)
+            # on every load: a page loaded again has lost its listeners
+            window.events.loaded += lambda: take_drops(studio, window)
             webview.start(debug=args.debug, private_mode=True)
         except KeyboardInterrupt:
             raise
@@ -279,4 +363,4 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 __all__ = ["main", "WindowDialogs", "close_when_idle", "dress_native_window",
-           "serve_in_browser", "stop_when_idle"]
+           "serve_in_browser", "stop_when_idle", "take_drops"]

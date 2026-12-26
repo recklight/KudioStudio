@@ -214,3 +214,6 @@ def test_replacing_the_clip_loses_nothing_only_when_a_file_holds_it(tone, tmp_pa
     assert s.has_unsaved_audio() is True                     # a take is on no disk
     s.save(tmp_path / "take.wav")
     assert s.has_unsaved_audio() is False
+    s.set_selection(0.0, s.duration)
+    s.cut()
+    assert not s.has_audio and s.has_unsaved_audio()         # Undo still has it

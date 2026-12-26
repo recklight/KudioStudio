@@ -33,7 +33,7 @@ import kudio
 from kudiostudio import __version__, i18n, plugins
 from kudiostudio.i18n import system_language
 from kudiostudio.measure import TRUE_PEAK_WARN_DBTP, measure
-from kudiostudio.session import AudioSession
+from kudiostudio.session import AudioSession, RecordingError
 from kudiostudio.tools.manifest import is_manifest
 from kudiostudio.web import analysis
 from kudiostudio.web.commands import command, commands_of
@@ -74,14 +74,15 @@ def expand_paths(paths: Sequence[str]) -> Tuple[List[str], List[str]]:
 
     The shell on Windows passes a pattern on as it is, and a few hundred
     takes named in full run past the 32767 characters a command line holds,
-    so a folder or a pattern is how a corpus gets in.
+    so a folder or a pattern is how a corpus gets in. A path that is there
+    as it stands is no pattern, whatever is in it: ``take [1].wav``.
     """
     import glob
 
     out: List[str] = []
     empty: List[str] = []
     for p in paths:
-        if any(c in p for c in "*?["):
+        if any(c in p for c in "*?[") and not Path(p).exists():
             found = sorted(f for f in glob.glob(p, recursive=True) if Path(f).is_file())
         elif Path(p).is_dir():
             found = sorted(str(f) for f in Path(p).rglob("*")
@@ -280,8 +281,14 @@ class Studio:
         self._overlay_sent: Optional[Dict] = None
         #: open and save dialogs, when there is a window to show them
         self.dialogs = None
-        #: closes that window; its closing event still waits for jobs
+        #: closes that window; its closing event still waits for jobs, and
+        #: has the page ask about unsaved audio
         self.close_window: Optional[Callable[[], None]] = None
+        #: when the page was asked to, on `time.monotonic`; None once it has
+        #: answered `stay`
+        self.quit_asked: Optional[float] = None
+        #: it answered that what no file holds may go
+        self.quit_anyway = False
         self._image_lock = threading.Lock()
         self._image_key = None
         self._image: Optional[analysis.Image] = None
@@ -337,10 +344,15 @@ class Studio:
 
     def call(self, name: str, args=(), kwargs=None):
         """Run the command *name* for the page; raises KeyError if there is
-        no such command."""
+        no such command. One that would change the audio during a recording is
+        said in the status bar and answered with None."""
         fn = self.commands[name]
         with self.lock:
-            answer = fn(*(args or ()), **(kwargs or {}))
+            try:
+                answer = fn(*(args or ()), **(kwargs or {}))
+            except RecordingError as e:
+                self.say(str(e))
+                return None
             # a panel's state is numbered as its events are (WebPanel.publish)
             panel = self.panel(name.partition(".")[0]) if "." in name else None
             if panel is not None and isinstance(answer, dict) and "busy" in answer:
@@ -350,6 +362,13 @@ class Studio:
     def panel(self, panel_id: str):
         """The panel *panel_id*, or None."""
         return next((p for p in self.panels if p.id == panel_id), None)
+
+    def title_of(self, owner: str) -> str:
+        """The title of the panel whose jobs run as *owner*, in the window's
+        language, for a sentence to name it: the table holds the sentence
+        around a name, not the name in it."""
+        panel = self.panel(owner)
+        return i18n.translate(panel.title if panel is not None else owner, self.language)
 
     # ---------------------------------------------------------------- events
 
@@ -636,6 +655,23 @@ class Studio:
                 self.say(f"Not found: {first} and {len(absent) - 1} more — "
                          f"left out of the Files list.")
         return self.state()
+
+    @command
+    def open_dropped(self, paths: List[str], unplaced: Sequence[str] = ()) -> Dict:
+        """`open_files` for what was dropped on the window; *unplaced* names
+        the files that came without a path that is there (`app.take_drops`)."""
+        state = self.open_files(paths)
+        if unplaced:
+            # after "Loaded ...", as in open_files
+            first = unplaced[0]
+            if len(unplaced) == 1:
+                self.say(f"Not opened: {first} — the window could not tell where it is "
+                         f"on disk. Open it from the File menu instead.")
+            else:
+                self.say(f"Not opened: {first} and {len(unplaced) - 1} more — the window "
+                         f"could not tell where they are on disk. Open them from the "
+                         f"File menu instead.")
+        return state
 
     @command
     def open_manifest(self, path: str) -> Dict:
@@ -1106,13 +1142,24 @@ class Studio:
                               self.language)
 
     @command
-    def quit(self) -> Dict:
-        """Close the window, through the same wait for running jobs as its
-        close button. A page in a browser has no window to close."""
+    def quit(self, anyway: bool = False) -> Dict:
+        """Close the window, through the same wait for running jobs and the
+        same question about unsaved audio as its close button; *anyway* is
+        that question answered with yes. A page in a browser has no window to
+        close."""
         if self.close_window is None:
             return {"closing": False}
+        # a yes stands: asked to quit once more while a job is waited for, the
+        # window would stay open, and the next X close it without a question
+        self.quit_anyway = self.quit_anyway or bool(anyway)
         threading.Thread(target=self.close_window, name="quit", daemon=True).start()
         return {"closing": True}
+
+    @command
+    def stay(self) -> None:
+        """The question about unsaved audio answered with no: the window stays
+        open, and closing it asks again."""
+        self.quit_asked = None
 
     def shutdown(self) -> None:
         self.player.shutdown()

@@ -75,9 +75,14 @@ export function ask({ title, value = "", placeholder = "", submit = t("OK") }) {
   });
 }
 
+// how soon after such a question opens a yes is not taken, in ms: Windows'
+// default time for a double click, whose second half can land on that button
+const DOUBLE_CLICK_MS = 500;
+
 /** A question; resolves to true when it is answered with *submit*. With
- *  *focusCancel* Enter answers Cancel, for a question whose yes cannot be
- *  taken back, such as writing over a file. */
+ *  *focusCancel* Enter answers Cancel and the second half of a double click
+ *  answers nothing, for a question whose yes cannot be taken back, such as
+ *  writing over a file. */
 export async function confirm({ title, text = "", submit = t("OK"), focusCancel = false }) {
   const answer = await modal((form, done) => {
     const h = document.createElement("h3");
@@ -89,8 +94,10 @@ export async function confirm({ title, text = "", submit = t("OK"), focusCancel 
       form.append(p);
     }
     buttons(form, done, submit, focusCancel);
+    const opened = performance.now();
     form.addEventListener("submit", (e) => {
       e.preventDefault();
+      if (focusCancel && performance.now() - opened < DOUBLE_CLICK_MS) return;
       done(true);
     });
   });
@@ -100,17 +107,26 @@ export async function confirm({ title, text = "", submit = t("OK"), focusCancel 
 let askBeforeReplacing = true;
 
 /** Settings' "Ask before unsaved audio is replaced"; off, confirmReplace
- *  answers yes without asking. */
+ *  and confirmRevert answer yes without asking. */
 export function setAskBeforeReplacing(on) {
   askBeforeReplacing = Boolean(on);
 }
 
 /** Before something replaces the open clip while no file holds all of it
  *  (the window's state says `unsaved`); *title* and *submit* name what is
- *  about to happen. Resolves to true to go on. */
+ *  about to happen. Resolves to true to go on; Enter answers Cancel. */
 export function confirmReplace({ title, submit }) {
   if (!askBeforeReplacing) return Promise.resolve(true);
-  return confirm({ title, submit, text: t("It replaces the clip that is open, and what no file holds goes with it: its edits since it was last saved, or the whole of a take never written to a file.") });
+  return confirm({ title, submit, focusCancel: true, text: t("It replaces the open clip, and whatever is not saved in it is lost: the edits since it was opened or last saved, or the whole take if it was recorded here and never saved.") });
+}
+
+/** Before Revert to original, which clears the undo list as well; *state* is
+ *  the window's. Asks only when an edit is in no file: a take without edits is
+ *  unsaved too, but it is what Revert goes back to. */
+export function confirmRevert(state) {
+  if (!askBeforeReplacing || !state?.unsaved || !state.has_history) return Promise.resolve(true);
+  return confirm({ title: t("Revert to original?"), submit: t("Revert"), focusCancel: true,
+                   text: t("Every edit is dropped, the unsaved ones too, and the markers are cleared. Undo cannot bring them back.") });
 }
 
 /** A number within bounds; resolves to it, or null. */

@@ -28,7 +28,7 @@ pip install kudiostudio
 kudiostudio
 ```
 
-KudioStudio 需要 Python 3.10 以上，以及 kudio 5.0 以上，後者 pip 會一起裝好。視窗透過 [pywebview](https://pywebview.flowrl.com/)，
+KudioStudio 需要 Python 3.10 以上，以及 kudio 5.0.1 以上，後者 pip 會一起裝好。視窗透過 [pywebview](https://pywebview.flowrl.com/)，
 用系統本來就有的網頁元件畫出來：Windows 10 與 11 是 WebView2，macOS 是 WebKit。
 Linux 上 pywebview 需要 GTK 或 Qt，聲音需要 PortAudio 的函式庫；沒有網頁元件時，
 同一個頁面會改在預設瀏覽器開啟。詳細說明見[入門](https://recklight.github.io/KudioStudio/zh-TW/getting-started/)。

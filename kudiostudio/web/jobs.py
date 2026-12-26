@@ -17,6 +17,8 @@ import threading
 import traceback
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from kudiostudio.session import RecordingError
+
 log = logging.getLogger(__name__)
 
 
@@ -83,6 +85,10 @@ class Jobs:
                     after = on_failed(error)
                 else:
                     self.studio.say(error)
+        except RecordingError:
+            self.studio.say(f"{self.studio.title_of(owner)} finished during the recording, so "
+                            f"its result was not applied: the audio cannot be changed until "
+                            f"the recording ends.")
         except Exception as e:  # noqa: BLE001 - a callback that broke
             log.exception("job %s: the result could not be used", owner)
             self.studio.say(f"{type(e).__name__}: {e}")

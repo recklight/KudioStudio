@@ -239,8 +239,9 @@ call has no point to stop at. Quitting while one runs, with **File → Quit**,
 ++ctrl+q++ or the window's close button, does not cut it short. The window
 stays open, the status line says `Quitting when Batch finishes — a running job
 cannot be stopped half-way.`, and the window closes itself when the job is
-done, so a tree is never left half-written. The same goes for a synthesis or
-any other job that is running.
+done, so a tree is never left half-written. If the open clip holds edits that
+no file does, it [asks about those](../editing.md#before-a-clip-is-replaced)
+first. The same goes for a synthesis or any other job that is running.
 
 One Run goes at a time. While it runs, the button reads **Running…** and is
 greyed out. The form can be changed meanwhile without touching the Run in

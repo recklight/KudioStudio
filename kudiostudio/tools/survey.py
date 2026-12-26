@@ -234,14 +234,22 @@ def voice_share(y: np.ndarray, sr: int, detector: str = "kudio") -> Tuple[float,
 def survey_file(path: str, *, clip_run: int = 3, lines: bool = True, voice: bool = False,
                 detector: str = "kudio") -> Tuple[SurveyRow, Optional[np.ndarray]]:
     """The row for *path*, and its samples for the join with the next file;
-    a row with *error* set when the file will not load."""
+    a row with *error* set when the file will not load, or holds nothing the
+    measures can take, as one with no samples in it."""
     row = SurveyRow(path=str(path), folder=str(Path(path).parent))
     try:
-        row.modified = os.stat(path).st_mtime
-        y, sr = kudio.file_load(str(path), sr=None, mono=True)
+        return row, _measure(row, clip_run, lines, voice, detector)
     except Exception as e:  # noqa: BLE001 - one bad file is a row, not a stop
+        log.debug("survey: %s", path, exc_info=True)
         row.error = f"{type(e).__name__}: {e}"
         return row, None
+
+
+def _measure(row: SurveyRow, clip_run: int, lines: bool, voice: bool,
+             detector: str) -> np.ndarray:
+    """Fill *row* in from its file, and return the file's samples."""
+    row.modified = os.stat(row.path).st_mtime
+    y, sr = kudio.file_load(row.path, sr=None, mono=True)
     y = np.asarray(y, dtype=np.float32)
     row.sr, row.seconds = int(sr), len(y) / sr
     report = kudio.audio_report(y, sr, clip_run=clip_run)
@@ -266,7 +274,7 @@ def survey_file(path: str, *, clip_run: int = 3, lines: bool = True, voice: bool
         row.voice, row.voice_control = voice_share(y, sr, detector)
     if finite:
         row.spectrum = take_spectrum(y, sr)
-    return row, y
+    return y
 
 
 def take_spectrum(y: np.ndarray, sr: int) -> Optional[np.ndarray]:

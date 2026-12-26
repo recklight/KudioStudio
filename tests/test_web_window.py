@@ -4,6 +4,7 @@ jobs and dialogs -- the parts of the Studio the tool panels build on."""
 from __future__ import annotations
 
 import base64
+import ctypes
 import threading
 import time
 import types
@@ -16,7 +17,7 @@ import kudio
 from kudiostudio import i18n
 from kudiostudio.session import Marker
 from kudiostudio.web import app as web_app
-from kudiostudio.web.studio import Prefs, Studio
+from kudiostudio.web.studio import Prefs, Studio, expand_paths
 
 
 @pytest.fixture(autouse=True)
@@ -60,6 +61,16 @@ def _listen(studio):
 
 def _messages(events):
     return [e["text"] for e in events if e["type"] == "message"]
+
+
+def _until(drain, wanted):
+    """The events up to the first that is *wanted*, for 5 s at most: another
+    thread sends it."""
+    seen, end = [], time.monotonic() + 5
+    while not any(wanted(e) for e in seen) and time.monotonic() < end:
+        time.sleep(0.01)
+        seen += drain()
+    return seen
 
 
 # ------------------------------------------------------------------- editing
@@ -358,6 +369,84 @@ def test_what_was_said_before_the_page_came_is_there_when_it_comes(studio, tmp_p
     assert studio.call("about")["said"] == "找不到：gone.wav — 沒有放進檔案清單。"
 
 
+def test_brackets_in_a_name_are_not_a_pattern(studio, tone, tmp_path):
+    """``take [1].wav`` was looked up as a pattern and matched nothing, and so
+    was a folder named that way."""
+    folder = tmp_path / "day [2]"
+    folder.mkdir()
+    take = folder / "take [1].wav"
+    take.write_bytes(tone.read_bytes())
+    assert expand_paths([str(take), str(folder)]) == ([str(take)] * 2, [])
+    assert expand_paths([str(tmp_path / "*.wav")]) == ([str(tone)], [])
+    state = studio.call("open_files", [[str(take)]])
+    assert [f["path"] for f in state["files"]] == [str(take.resolve())]
+
+
+# ----------------------------------------------------------- dropped files
+
+class Drops:
+    """A window as far as `take_drops` sees it: ``dom.document.events.drop``
+    takes a listener, and calling this is a drop."""
+
+    def __init__(self):
+        self.listeners = []
+        self.dom = types.SimpleNamespace(document=types.SimpleNamespace(
+            events=types.SimpleNamespace(drop=self)))
+
+    def __iadd__(self, listener):
+        self.listeners.append(listener)
+        return self
+
+    def __call__(self, *files):
+        for listener in self.listeners:
+            listener({"type": "drop", "dataTransfer": {"files": list(files)}})
+
+
+def _dropped(path, full=None):
+    """A dropped file as pywebview describes it."""
+    return {"name": Path(path).name, "pywebviewFullPath": str(full or path)}
+
+
+def test_a_drop_reaches_the_page_with_its_paths(studio, tone, tmp_path):
+    window = Drops()
+    web_app.take_drops(studio, window)
+    drain = _listen(studio)
+    window(_dropped(tone), _dropped(tmp_path))
+    assert drain() == [{"type": "dropped", "paths": [str(tone), str(tmp_path)],
+                        "unplaced": []}]
+    window()                                    # text, or a drag inside the page
+    assert drain() == []
+
+
+def test_a_dropped_file_without_its_path_goes_along_by_name(studio, tone, tmp_path):
+    """pywebview unquotes names and paths: a name that changes comes without
+    a path, and one in a folder that changes with a path that is not there."""
+    window = Drops()
+    web_app.take_drops(studio, window)
+    drain = _listen(studio)
+    window({"name": "100%25.wav"}, _dropped(tone),
+           _dropped("a.wav", tmp_path / "100%" / "a.wav"))
+    assert drain() == [{"type": "dropped", "paths": [str(tone)],
+                        "unplaced": ["100%25.wav", "a.wav"]}]
+
+
+def test_what_a_drop_could_not_open_is_named_last(studio, tone):
+    drain = _listen(studio)
+    state = studio.call("open_dropped", [[str(tone)], ["100%25.wav"]])
+    assert [f["path"] for f in state["files"]] == [str(tone.resolve())]
+    said = _messages(drain())
+    assert said[0].startswith("Loaded tone.wav")
+    assert said[-1] == ("Not opened: 100%25.wav — the window could not tell where it is "
+                        "on disk. Open it from the File menu instead.")
+    studio.call("open_dropped", [[], ["a.wav", "b.wav", "c.wav"]])
+    assert studio.call("about")["said"] == (
+        "Not opened: a.wav and 2 more — the window could not tell where they are on "
+        "disk. Open them from the File menu instead.")
+    studio.call("set_language", ["zh_TW"])
+    assert studio.call("about")["said"] == (
+        "沒有開啟：a.wav 和另外 2 個 — 視窗查不到它們在磁碟上的位置，請改從「檔案」選單開啟。")
+
+
 PNG = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + bytes(16)).decode()
 
 
@@ -447,6 +536,150 @@ def test_closing_waits_for_a_running_job(studio):
     assert window.destroyed.wait(5)
 
 
+def test_closing_asks_about_edits_no_file_holds(opened, tmp_path):
+    window = FakeWindow()
+    opened.close_window = window.destroy
+    drain = _listen(opened)
+
+    def closing():
+        kept = web_app.close_when_idle(opened, window) is False
+        return kept, [e["type"] for e in drain()].count("closing")
+    assert closing() == (False, 0)              # as it was opened
+    opened.call("set_selection", [0.1, 0.2])
+    opened.call("delete")
+    assert closing() == (True, 1)
+    assert closing() == (True, 0)               # the X double-clicked
+    opened.call("stay")
+    assert closing() == (True, 1)               # and asked again after a no
+    opened.quit_asked -= 2 * web_app.DOUBLE_CLICK_S
+    assert closing() == (False, 0)              # the page never answered
+    opened.call("stay")
+    opened.call("options.set", ["ask_before_replacing", False])
+    assert closing() == (False, 0)
+    opened.call("options.set", ["ask_before_replacing", True])
+    assert closing() == (True, 1)
+    assert opened.call("quit", [True]) == {"closing": True}
+    assert window.destroyed.wait(5)
+    assert closing() == (False, 0)
+
+
+class FakeUser32:
+    def __init__(self):
+        self.minimized, self.shown, self.raised = False, [], []
+
+    def IsIconic(self, hwnd):
+        return self.minimized
+
+    def ShowWindow(self, hwnd, how):
+        self.shown.append((hwnd.value, how))
+        self.minimized = False
+
+    def SetForegroundWindow(self, hwnd):
+        self.raised.append(hwnd.value)
+
+
+def test_a_minimized_window_comes_back_to_ask(opened, monkeypatch):
+    """The question would be in a window nobody sees, and closing that again
+    from the taskbar would lose the edit."""
+    user32, window, restore = FakeUser32(), FakeWindow(), (77, 9)
+    window.native = types.SimpleNamespace(Handle=types.SimpleNamespace(ToInt64=lambda: 77))
+    monkeypatch.setattr(web_app.sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(user32=user32), raising=False)
+    drain = _listen(opened)
+
+    def closing(minimized):
+        user32.minimized = minimized
+        return web_app.close_when_idle(opened, window) is False
+    assert not closing(True)                          # nothing to ask
+    assert not user32.shown and not user32.raised
+    opened.call("set_selection", [0.1, 0.2])
+    opened.call("delete")
+    assert closing(True) and user32.shown == [restore]
+    opened.quit_asked -= 2 * web_app.DOUBLE_CLICK_S
+    assert closing(True)                              # minimized with the question open
+    assert user32.shown == [restore, restore]
+    assert [e["type"] for e in drain()].count("closing") == 1
+    opened.quit_asked -= 2 * web_app.DOUBLE_CLICK_S
+    assert not closing(False)
+    assert user32.shown == [restore, restore]
+
+
+def test_a_question_behind_another_window_is_brought_forward(opened, monkeypatch):
+    """Closed from the taskbar with something else over it, or after a job
+    that ended while something else was being done."""
+    user32, window = FakeUser32(), FakeWindow()
+    window.native = types.SimpleNamespace(Handle=types.SimpleNamespace(ToInt64=lambda: 77))
+    monkeypatch.setattr(web_app.sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(user32=user32), raising=False)
+    opened.call("set_selection", [0.1, 0.2])
+    opened.call("delete")
+    assert web_app.close_when_idle(opened, window) is False
+    assert user32.raised == [77]
+    assert user32.shown == []                         # as large as it was
+    opened.quit_asked -= 2 * web_app.DOUBLE_CLICK_S
+    assert web_app.close_when_idle(opened, window)    # a page that hangs still closes
+
+
+def test_a_yes_during_a_job_closes_the_window_after_it(opened):
+    """One that starts with the question open, as the next preview of Enhance does."""
+    window, gate = FakeWindow(), threading.Event()
+    opened.close_window = lambda: (
+        web_app.close_when_idle(opened, window) and window.destroyed.set())
+    window.destroy = opened.close_window
+    opened.call("set_selection", [0.1, 0.2])
+    opened.call("delete")
+    assert web_app.close_when_idle(opened, window) is False
+    opened.jobs.run("enhance", "denoising", gate.wait, 5)
+    drain = _listen(opened)
+    opened.call("quit", [True])
+    said = _until(drain, lambda e: "Quitting when Enhance finishes" in e.get("text", ""))
+    assert "Quitting when Enhance finishes" in _messages(said)[-1]
+    assert not window.destroyed.is_set()
+    gate.set()
+    assert window.destroyed.wait(5)
+
+
+def test_quitting_again_while_a_yes_waits_for_a_job_still_closes(opened):
+    """A second Ctrl+Q that took the yes back would leave the window open, and
+    the next X would close it without a question."""
+    window, gate = FakeWindow(), threading.Event()
+    opened.close_window = lambda: (
+        web_app.close_when_idle(opened, window) and window.destroyed.set())
+    window.destroy = opened.close_window
+    opened.call("set_selection", [0.1, 0.2])
+    opened.call("delete")
+    assert web_app.close_when_idle(opened, window) is False
+    opened.jobs.run("enhance", "denoising", gate.wait, 5)
+    opened.call("quit", [True])
+    opened.call("quit")                               # once more, while it waits
+    assert not window.destroyed.wait(0.3)
+    gate.set()
+    assert window.destroyed.wait(5)
+
+
+def test_an_edit_made_while_a_job_ends_is_asked_about(opened):
+    """The job is waited for as ever, and the question comes after it, once,
+    however often the X was pressed."""
+    window = FakeWindow()
+    window.destroy = lambda: asked.append(web_app.close_when_idle(opened, window))
+    asked = []
+    gate = threading.Event()
+    opened.jobs.run("enhance", "denoising", gate.wait, 5,
+                    on_done=lambda _: opened.session.set_audio(
+                        opened.session.y / 2, opened.session.sr, undo_label="halve",
+                        keep_original=True))
+    drain = _listen(opened)
+    assert web_app.close_when_idle(opened, window) is False
+    assert web_app.close_when_idle(opened, window) is False
+    waiting = [t for t in threading.enumerate() if t.name == "close-when-idle"]
+    assert "closing" not in [e["type"] for e in drain()]
+    gate.set()
+    for thread in waiting:
+        thread.join(5)
+    assert [e["type"] for e in drain()].count("closing") == 1
+    assert asked and not any(asked)
+
+
 class FakeServer:
     def __init__(self, studio, port):
         self.url = "http://127.0.0.1:0/?token=test"
@@ -457,6 +690,50 @@ class FakeServer:
 
     def close(self):
         self.closed = True
+
+
+class Handlers(list):
+    """One of pywebview's events, as far as adding a handler goes."""
+
+    def __iadd__(self, handler):
+        self.append(handler)
+        return self
+
+
+@pytest.mark.parametrize("job", [False, True])
+def test_quit_on_macos_asks_though_the_window_would_close_without_it(opened, monkeypatch, job):
+    """There pywebview's destroy() sends no closing event, which is what asks
+    on Windows and Linux; nor does it when a job has been waited for."""
+    window, seen = FakeWindow(), []                   # its destroy() asks nobody
+    window.events = types.SimpleNamespace(shown=Handlers(), closing=Handlers(),
+                                          loaded=Handlers())
+
+    def start(**_):
+        opened.call("set_selection", [0.1, 0.2])
+        opened.call("delete")
+        drain, gate = _listen(opened), threading.Event()
+        if job:
+            opened.jobs.run("batch", "converting", gate.wait, 5)
+        opened.call("quit")
+        if job:
+            _until(drain, lambda e: "Quitting when" in e.get("text", ""))
+            gate.set()
+        seen.extend(e["type"] for e in _until(drain, lambda e: e["type"] == "closing"))
+        assert not window.destroyed.is_set()
+        opened.call("quit", [True])
+        assert window.destroyed.wait(5)
+
+    monkeypatch.setitem(web_app.sys.modules, "webview", types.SimpleNamespace(
+        create_window=lambda *a, **k: window, start=start))
+    monkeypatch.setattr(web_app.sys, "platform", "darwin")
+    monkeypatch.setattr(web_app, "Prefs", lambda: opened.prefs)
+    monkeypatch.setattr(web_app, "Studio", lambda prefs, language: opened)
+    monkeypatch.setattr(web_app, "LocalServer", FakeServer)
+    monkeypatch.setattr(web_app, "set_windows_app_id", lambda: None)
+    # what main() does with an assert that fails in start()
+    monkeypatch.setattr(web_app, "serve_in_browser", lambda *a: pytest.fail("no window"))
+    assert web_app.main([]) == 0
+    assert seen.count("closing") == 1
 
 
 def _browser(monkeypatch, studio, sleep):

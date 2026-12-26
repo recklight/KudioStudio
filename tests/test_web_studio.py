@@ -745,7 +745,8 @@ def test_quitting_the_application_mid_job_exits_cleanly(tmp_path):
 
         class Window:
             def __init__(self):
-                self.events = types.SimpleNamespace(shown=Handlers(), closing=Handlers())
+                self.events = types.SimpleNamespace(shown=Handlers(), closing=Handlers(),
+                                                    loaded=Handlers())
                 self.destroyed = threading.Event()
 
             def destroy(self):
@@ -757,6 +758,7 @@ def test_quitting_the_application_mid_job_exits_cleanly(tmp_path):
 
         def start(**options):
             studio = made[0]
+            assert len(window.events.loaded) == 1       # what takes a dropped file
             studio.jobs.run("batch", "converting", time.sleep, 1.0)
             assert [close() for close in window.events.closing] == [False]
             assert window.destroyed.wait(30), "the window never closed"
@@ -768,6 +770,8 @@ def test_quitting_the_application_mid_job_exits_cleanly(tmp_path):
         webview.start = start
         sys.modules["webview"] = webview
         entry.Studio = Studio
+        # an assert that fails in start() reads as a system with no web view
+        entry.serve_in_browser = lambda *args: sys.exit(1)
         sys.exit(entry.main(["--lang", "en"]))
     '''), encoding="utf-8")
     # the settings file goes to the test's folder, not the real one

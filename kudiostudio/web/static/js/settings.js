@@ -224,7 +224,7 @@ export async function openSettings() {
     controls.ask_before_replacing = ui.check("Ask before unsaved audio is replaced",
                                              { onChange: (v) => put("ask_before_replacing", v) });
     rows.row("", controls.ask_before_replacing,
-             { tip: "Off, opening a file or recording over an edit no file holds goes ahead without a question." });
+             { tip: "Off, opening a file, recording, reverting to the original or quitting goes ahead without a question, and edits or recordings not saved are lost." });
 
     rows = group("Claude");
     const keyLine = ui.readout("");

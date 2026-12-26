@@ -199,7 +199,14 @@ class Element {
     const event = { type, target: this, preventDefault() {}, stopPropagation() {}, ...extra };
     for (const fn of this.listeners[type] || []) fn(event);
   }
+  *within() { for (const child of this.children) { yield child; yield* child.within(); } }
+  /** The two a box finds its first focus with are looked for; any other
+   *  selector gets an element of its own. */
   querySelector(selector) {
+    const fits = { "[data-focus]": (e) => "focus" in e.dataset,
+                   "input, button[type=submit]": (e) => e.tagName === "INPUT"
+                     || e.type === "submit" }[selector];
+    if (fits) return [...this.within()].find(fits) ?? null;
     if (!this.found.has(selector)) this.found.set(selector, new Element());
     return this.found.get(selector);
   }
@@ -220,12 +227,13 @@ class Element {
   setPointerCapture() {}
   contains() { return false; }
   matches() { return false; }
-  focus() {}
+  focus() { document.activeElement = this; }
   blur() {}
   toDataURL() { return "data:image/png;base64,"; }
 }
 
 const elements = new Map();
+const onDocument = {};      // what the page listens for on the document itself
 globalThis.document = {
   documentElement: new Element("html"),
   body: new Element("body"),
@@ -238,7 +246,7 @@ globalThis.document = {
   createElement: (tag) => new Element(tag),
   querySelector: (selector) => (selector.startsWith("meta") ? { content: token } : null),
   querySelectorAll: () => [],
-  addEventListener() {},
+  addEventListener(type, fn) { (onDocument[type] ||= []).push(fn); },
   removeEventListener() {},
 };
 globalThis.window = globalThis;
@@ -317,7 +325,22 @@ await import(moduleUrl("main.js"));
 const $ = (id) => document.getElementById(id);
 await until(() => $("status").textContent === "Ready.");
 
-const scope = { $, plots, asked, answered, fetched, until, drawing, RIGHT_GUTTER };
+/** Enter or the space bar in the box that is up: either one presses the
+ *  button that has the focus. */
+function press() {
+  const on = document.activeElement;
+  if (on.type === "submit") document.body.children[0].children[0].dispatch("submit");
+  else on.dispatch("click");
+}
+
+/** Answer yes to the question that is up, as soon as it takes one. */
+async function agree() {
+  const form = document.body.children[0].children[0];
+  await until(() => { form.dispatch("submit"); return !document.body.children.length; });
+}
+
+const scope = { $, plots, asked, answered, fetched, until, drawing, RIGHT_GUTTER, onDocument,
+                press, agree };
 const AsyncFunction = (async () => {}).constructor;
 const reply = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 reply({ value: "ready" });
@@ -1205,6 +1228,16 @@ def _record(studio, chunks):
     studio.call("record.record", take)       # the same button, now Stop
 
 
+def _lose_the_take(monkeypatch):
+    """Stop fails, and so does reading what had arrived until then. When that
+    can be read, it lands as a take like any other."""
+    def broken(self):
+        raise OSError("the device went away")
+
+    for name in ("stop", "take"):
+        monkeypatch.setattr(FakeRecorder, name, broken)
+
+
 def test_committing_a_take_ends_the_live_view(studio):
     drain = _events(studio)
     _record(studio, [noise(4096, seed=i) for i in range(MONITOR_REDRAW_EVERY)])
@@ -1243,7 +1276,7 @@ def test_a_take_the_length_of_the_window_is_not_the_same_clip(page, studio):
     assert image.levels != MONITOR_LEVELS
 
 
-@pytest.mark.parametrize("ending", ["nothing captured", "stop failed"])
+@pytest.mark.parametrize("ending", ["nothing captured", "take lost"])
 def test_a_take_that_lands_nothing_gives_the_clip_back(page, opened, monkeypatch, ending):
     """No audio is on its way to replace the live picture, so the clip that
     is still open comes back as it was: its zoom, its marks, its contour and
@@ -1257,11 +1290,8 @@ def test_a_take_that_lands_nothing_gives_the_clip_back(page, opened, monkeypatch
         plots.wave.view.set(0.1, 0.7);""")
     page.catch_up(opened)
     chunks = []
-    if ending == "stop failed":
-        def broken(self):
-            raise OSError("the device went away")
-
-        monkeypatch.setattr(FakeRecorder, "stop", broken)
+    if ending == "take lost":
+        _lose_the_take(monkeypatch)
         chunks = [noise(4096, seed=i) for i in range(MONITOR_REDRAW_EVERY)]
     _record(opened, chunks)
     page.catch_up(opened)
@@ -1278,11 +1308,8 @@ def test_a_take_that_lands_nothing_gives_the_clip_back(page, opened, monkeypatch
     assert shown[2:] == [1, 1, [0.2, 0.6], [0.2, 0.6], True]
 
 
-def test_a_failed_take_with_no_clip_open_leaves_the_plots_empty(page, studio, monkeypatch):
-    def broken(self):
-        raise OSError("the device went away")
-
-    monkeypatch.setattr(FakeRecorder, "stop", broken)
+def test_a_lost_take_with_no_clip_open_leaves_the_plots_empty(page, studio, monkeypatch):
+    _lose_the_take(monkeypatch)
     _record(studio, [noise(4096, seed=i) for i in range(MONITOR_REDRAW_EVERY)])
     page.catch_up(studio)
     assert page.run("""
@@ -1402,11 +1429,8 @@ def test_a_take_that_captures_nothing_gives_the_contour_back(opened):
     assert [e["curve"] for e in drain("overlay")] == [None, curve]
 
 
-def test_a_take_that_fails_gives_the_contour_back(opened, monkeypatch):
-    def broken(self):
-        raise OSError("the device went away")
-
-    monkeypatch.setattr(FakeRecorder, "stop", broken)
+def test_a_lost_take_gives_the_contour_back(opened, monkeypatch):
+    _lose_the_take(monkeypatch)
     opened.set_overlay(np.linspace(0.0, 1.0, 50), np.full(50, 180.0))
     curve = opened.call("overlay")
     _record(opened, [noise(4096)])
@@ -1495,20 +1519,167 @@ def test_switching_files_asks_before_an_edit_is_lost(page, studio, tone, tmp_pat
     page.catch_up(studio)
     assert page.run(CLICK_FILE, name="tone.wav") == [1, 0]      # asked, nothing loaded
     declined = page.run("""
-        const form = document.body.children[0].children[0];
-        form.children.at(-1).children[0].dispatch("click");     // Cancel
+        press();                                                // Cancel has the focus
         await new Promise((done) => setTimeout(done, 50));
         return [document.body.children.length, asked.filter((n) => n === "load").length];
     """)
     assert declined == [0, 0]
     assert page.run(CLICK_FILE, name="tone.wav") == [1, 0]
     agreed = page.run("""
-        document.body.children[0].children[0].dispatch("submit");
+        await agree();
         await until(() => answered.includes("load"));
         return document.body.children.length;
     """)
     assert agreed == 0
     assert studio.session.name == "tone.wav"
+
+
+#: wait for the page to have had a moment with a drop: the boxes that are up,
+#: and how many drops it has asked to open
+AFTER_DROP = """
+    await new Promise((done) => setTimeout(done, 100));
+    return [document.body.children.length, asked.filter((n) => n === "open_dropped").length];
+"""
+
+
+def test_a_drop_asks_before_an_edit_is_lost(page, studio, tone, tmp_path):
+    other = _wave(tmp_path / "other.wav", noise(SR))
+    studio.call("open_files", [[str(tone)]])
+    studio.session.set_audio(studio.session.y * 0.5, SR, undo_label="gain",
+                             keep_original=True)
+    page.catch_up(studio)
+    studio.events.publish("dropped", paths=[other], unplaced=[])
+    assert page.run(AFTER_DROP) == [1, 0]                       # asked, nothing opened
+    page.run("press();")                                        # Cancel has the focus
+    assert page.run(AFTER_DROP) == [0, 0]
+    assert studio.session.name == "tone.wav" and studio.session.has_unsaved_audio()
+
+    # a name alone replaces nothing, so there is nothing to ask
+    studio.events.publish("dropped", paths=[], unplaced=["100%25.wav"])
+    assert page.run(AFTER_DROP) == [0, 1]
+
+    studio.events.publish("dropped", paths=[other], unplaced=[])
+    assert page.run(AFTER_DROP) == [1, 1]
+    page.run("""
+        await agree();
+        await until(() => answered.filter((n) => n === "open_dropped").length === 2);
+    """)
+    assert studio.session.name == "other.wav"
+
+
+#: Revert to original, by its button and from the Edit menu
+REVERT = {
+    "button": '$("revert").dispatch("click");',
+    "menu": """
+        const edit = $("menubar").children[1];
+        edit.children[0].dispatch("mousedown");
+        edit.children.at(-1).children.find((row) => row.textContent === "Revert to original")
+          .dispatch("click");
+    """,
+}
+
+#: wait for the page to have had a moment: the question that is up, and how
+#: many times it has asked for the revert
+AFTER_REVERT = """
+    await new Promise((done) => setTimeout(done, 100));
+    return [document.body.children[0]?.children[0].children[0].textContent ?? "",
+            asked.filter((n) => n === "revert").length];
+"""
+
+
+@pytest.mark.parametrize("way", REVERT)
+def test_revert_asks_before_an_edit_is_lost(page, studio, tone, way):
+    """It sits beside Undo with only an icon, and Undo cannot bring back what
+    it drops."""
+    studio.call("open_files", [[str(tone)]])
+    opened = studio.session.y.copy()
+    studio.session.set_audio(opened * 0.5, SR, undo_label="gain", keep_original=True)
+    page.catch_up(studio)
+    assert page.run(REVERT[way] + AFTER_REVERT) == ["Revert to original?", 0]
+    assert page.run("press();" + AFTER_REVERT) == ["", 0]       # Cancel has the focus
+    assert studio.session.has_unsaved_audio() and studio.session.can_undo()
+
+    assert page.run(REVERT[way] + AFTER_REVERT) == ["Revert to original?", 0]
+    page.run("""
+        await agree();
+        await until(() => answered.includes("revert"));
+    """)
+    assert np.array_equal(studio.session.y, opened) and not studio.session.can_undo()
+
+
+def test_the_second_half_of_a_double_click_is_no_yes(page, studio, tone):
+    """In a small window the question can open with its Revert under the mouse that
+    pressed the panel's. Cancel is taken at any time."""
+    studio.call("open_files", [[str(tone)]])
+    studio.session.set_audio(studio.session.y * 0.5, SR, undo_label="gain",
+                             keep_original=True)
+    page.catch_up(studio)
+    at_once = REVERT["button"] + "await until(() => document.body.children.length === 1);"
+    submit = 'document.body.children[0].children[0].dispatch("submit");'
+    assert page.run(at_once + submit + AFTER_REVERT) == ["Revert to original?", 0]
+    assert page.run("press();" + AFTER_REVERT) == ["", 0]
+    assert page.run(at_once + "press();" + AFTER_REVERT) == ["", 0]
+    late = "await new Promise((done) => setTimeout(done, 600));"
+    assert page.run(at_once + late + submit + AFTER_REVERT) == ["", 1]
+
+
+@pytest.mark.parametrize("clip", ["edited and saved", "a take as it landed"])
+def test_revert_with_no_unsaved_edit_asks_nothing(page, studio, tone, tmp_path, clip):
+    """A take no file holds is what Revert goes back to, so with no edit in it
+    there is no edit to lose."""
+    if clip == "edited and saved":
+        studio.call("open_files", [[str(tone)]])
+        studio.session.set_audio(studio.session.y * 0.5, SR, undo_label="gain",
+                                 keep_original=True)
+        page.catch_up(studio)
+        studio.commands["choose_path"] = lambda *_, **__: {"path": str(tmp_path / "half.wav")}
+        page.run("""
+            $("save").dispatch("click");
+            await until(() => answered.includes("save_as"));
+        """)
+        assert studio.session.has_history() and not studio.session.has_unsaved_audio()
+    else:
+        studio.session.set_audio(noise(SR), SR, name="recording")
+    page.catch_up(studio)
+    assert page.run(REVERT["button"] + AFTER_REVERT) == ["", 1]
+
+
+@pytest.mark.parametrize("recording, title", [(False, "Quit without saving?"),
+                                              (True, "Quit while recording?")])
+def test_the_question_on_closing_sends_its_answer(page, studio, recording, title):
+    closed = threading.Event()
+    studio.close_window = closed.set
+    page.catch_up(studio)
+    studio.quit_asked = 1.0
+    studio.events.publish("closing", recording=recording)
+    shown = page.run("""
+        await until(() => document.body.children.length === 1);
+        const form = document.body.children[0].children[0];
+        press();                                                // Cancel has the focus
+        await until(() => answered.includes("stay"));
+        return [form.children[0].textContent, asked.includes("quit")];""")
+    assert shown == [title, False]
+    assert studio.quit_asked is None and not studio.quit_anyway and not closed.is_set()
+
+    studio.events.publish("closing", recording=recording)
+    page.run("""
+        await until(() => document.body.children.length === 1);
+        await agree();
+        await until(() => answered.includes("quit"));""")
+    assert studio.quit_anyway and closed.wait(5)
+
+
+def test_only_a_browser_is_told_that_dropping_needs_the_window(page, studio):
+    drop = """
+        globalThis.pywebview = inWindow ? {} : undefined;
+        $("status").textContent = "";
+        const event = { preventDefault() {}, dataTransfer: { files: [{ name: "a.wav" }] } };
+        for (const fn of onDocument.drop) fn(event);
+        return $("status").textContent;
+    """
+    assert page.run(drop, inWindow=False) == (
+        "Dropping files needs the KudioStudio window; use Open here.")
+    assert page.run(drop, inWindow=True) == ""
 
 
 def test_a_line_said_while_the_page_opens_is_not_replaced_by_an_older_one(studio, tmp_path):

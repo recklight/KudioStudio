@@ -2,6 +2,7 @@
 """The Survey panel: audio_report and friends over a folder of takes."""
 from __future__ import annotations
 
+import json
 import math
 import re
 import time
@@ -49,6 +50,26 @@ def corpus(tmp_path):
     sf.write(str(b / "part_3.wav"), whole[2 * SR - 100:3 * SR], SR, subtype="FLOAT")
     (b / "broken.wav").write_bytes(b"not a wave file")
     return tmp_path
+
+
+def test_a_file_the_measures_refuse_is_a_row_of_its_own(corpus, monkeypatch):
+    """A file with no samples loads and then has nothing to measure; the
+    others are surveyed all the same, and nothing is joined across it."""
+    b = corpus / "b"
+    empty = b / "part_1b.wav"
+    sf.write(str(empty), np.zeros(0, dtype=np.float32), SR, subtype="FLOAT")
+    files = [str(b / "part_1.wav"), str(empty), str(b / "part_2.wav"), str(b / "part_3.wav")]
+    rows = survey.run_survey(files, seams=True)
+    assert [bool(r.error) for r in rows] == [False, True, False, False]
+    assert "empty" in rows[1].error
+    assert math.isnan(rows[2].join_ratio) and math.isfinite(rows[3].join_ratio)
+    assert survey.cells(rows[1], "part_1b.wav")[-1] == rows[1].error
+
+    def refuses(y, sr):
+        raise ValueError("no lines here")
+
+    monkeypatch.setattr(kudio, "tonal_lines", refuses)
+    assert [r.error for r in survey.run_survey(files[:1])] == ["ValueError: no lines here"]
 
 
 def _rows(root):
@@ -202,8 +223,69 @@ def test_the_panel_surveys_a_folder_filters_and_fills_the_files_list(studio, cor
 def test_a_row_opens_its_file(studio, corpus):
     studio.call("survey.run", [str(corpus / "a")])
     _wait(studio)
-    state = studio.call("survey.open_row", [1])
+    shown = studio.call("survey.describe")["paths"]
+    state = studio.call("survey.open_path", [shown[1]])
     assert state["name"] == "hot.wav" and state["path"] in [f["path"] for f in state["files"]]
+
+
+def test_opening_a_take_asks_before_audio_is_lost(studio, corpus):
+    """The table, the timeline and the button that fills the Files list each
+    put another file in the window as File → Open does, so they ask the same
+    question when the clip holds something no file does."""
+    from test_batch import mount_page
+    studio.call("survey.run", [str(corpus / "a")])
+    _wait(studio)
+    info = studio.call("survey.describe")
+    line = studio.call("survey.timeline", ["RMS", "modified", ""])
+    seen = mount_page("js/panels/survey.js", info, """
+// what the table and the chart touch beyond the stand-ins
+Object.assign(Fake.prototype, {
+  setRows(rows) { this.children = rows.map(() => new Fake("tr")); }, setSorted() {},
+  row(label, control) { this.rows[label] = control; return { previousElementSibling: {} }; },
+  setAttribute(name, value) { (this.attributes ??= {})[name] = value; },
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: 900, height: 400 }),
+});
+Object.defineProperty(Fake.prototype, "style",
+                      { get() { return { setProperty() {} }; }, set() {} });
+document.createElementNS = (_, tag) => new Fake(tag);
+const settle = () => new Promise((done) => setTimeout(done, 0));
+
+let answer;
+let titles = 0;
+ctx.dialogs = { confirmReplace: async () => { titles += 1; return answer; } };
+const answered = ctx.call;
+ctx.call = async (name, args) => (name === "timeline" ? line : answered(name, args));
+const button = (label) => made.find((el) => el.kind === "button" && el.label === label);
+
+button("Show the table").given.onClick();
+const secondRow = made.filter((el) => el.kind === "tr")[1];
+await button("Timeline").given.onClick();
+const svg = made.find((el) => el.kind === "svg");
+const dot = made.find((el) => el.kind === "circle").attributes;
+const at = { clientX: dot.cx, clientY: dot.cy, button: 0 };
+const ways = {
+  row: () => secondRow.on.click(),
+  dot: () => { svg.on.pointerdown(at); svg.on.pointerup(at); },
+  list: () => button("Put these in the Files list").given.onClick(),
+};
+const out = {};
+for (const [way, go] of Object.entries(ways)) {
+  out[way] = [];
+  for (const [unsaved, reply] of [[true, false], [true, true], [false, false]]) {
+    mounted.state({ unsaved });
+    answer = reply;
+    titles = asked.length = 0;
+    go();
+    await settle();
+    out[way].push([titles, asked.map(([name, args]) => [name, ...(args ?? [])])]);
+  }
+}
+console.log(JSON.stringify(out));
+""".replace("name === \"timeline\" ? line", f'name === "timeline" ? {json.dumps(line)}'))
+    first_in_time = line["series"][0]["paths"][0]
+    for way, opened in {"row": ["open_path", info["paths"][1]],
+                        "dot": ["open_path", first_in_time], "list": ["to_files"]}.items():
+        assert seen[way] == [[1, []], [1, [opened]], [0, [opened]]], way
 
 
 def test_the_files_list_is_surveyed_when_no_folder_is_named(studio, corpus):
@@ -249,7 +331,7 @@ def test_a_sorted_row_opens_the_file_it_shows_and_the_list_keeps_the_order(studi
     _wait(studio)
     shown = studio.call("survey.sort", [4])          # Clipped, largest first
     assert _names(shown["paths"])[0] == "hot.wav"
-    assert studio.call("survey.open_row", [0])["name"] == "hot.wav"
+    assert studio.call("survey.open_path", [shown["paths"][0]])["name"] == "hot.wav"
     state = studio.call("survey.to_files")
     assert [f["name"] for f in state["files"]] == _names(shown["paths"])
 

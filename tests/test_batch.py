@@ -192,6 +192,7 @@ def mount_page(module: str, info: dict, steps: str):
     script = (PAGE + f"const info = {json.dumps(info)};\n"
               "const asked = [];\n"
               "const ctx = { ui, t: (text) => text, memory: {}, window() {},\n"
+              "  view: { open: false, show() {} },\n"
               "  call: async (name, args) => (name === 'describe' ? info\n"
               "                               : (asked.push([name, args]), '')) };\n"
               f"const {{ mount }} = await import({json.dumps((STATIC / module).as_uri())});\n"

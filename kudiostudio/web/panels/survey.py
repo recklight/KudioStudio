@@ -221,24 +221,14 @@ class SurveyPanel(WebPanel):
 
     @command
     def open_path(self, path: str) -> Dict:
-        """Open a take the timeline points at."""
+        """Open a take from the table or the timeline."""
         if path not in {r.path for r in self._rows}:
             raise ValueError("not a file of the survey")
-        return self._open(path)
-
-    def _open(self, path: str) -> Dict:
         if path not in self.studio.files:
             self.studio.files.append(path)
             self.studio.files_version += 1
         self.studio.load(path)
         return self.studio.state()
-
-    @command
-    def open_row(self, index: int) -> Dict:
-        shown = self._shown()
-        if not 0 <= int(index) < len(shown):
-            raise ValueError("no such row")
-        return self._open(shown[int(index)].path)
 
     @command
     def to_files(self) -> Dict:

@@ -3,7 +3,7 @@
 
 import { call, listen } from "./api.js";
 import { plotMenuItems, showContextMenu } from "./contextmenu.js";
-import { about, ask, askNumber, choosePath, confirm, confirmReplace } from "./dialogs.js";
+import { about, ask, askNumber, choosePath, confirm, confirmReplace, confirmRevert } from "./dialogs.js";
 import { clock, hertz, level } from "./format.js";
 import { load as loadTable, t, translatePage } from "./i18n.js";
 import { fillIcons, loadIcons, svg } from "./icons.js";
@@ -101,6 +101,16 @@ async function open() {
                              placeholder: t("Path of an audio file on this computer") });
     if (path) await command("open_files", [[path]]);
   }
+}
+
+/** What was dropped on the window, as the window tells it: the page itself
+ *  never learns where a dropped file is. *unplaced* are the names of those
+ *  the window could not place either. */
+async function openDropped({ paths, unplaced }) {
+  // a manifest goes to its panel and leaves the clip alone
+  const audio = paths.some((p) => !p.toLowerCase().endsWith(".json"));
+  if (audio && !(await mayOpenOver())) return;
+  command("open_dropped", [paths, unplaced]);
 }
 
 async function openManifest() {
@@ -283,6 +293,25 @@ async function quit() {
   if (result && !result.closing) status(t("Close the browser tab to leave; the server stops with Ctrl+C."));
 }
 
+/** The window is closing, by its X or by Quit, and no file holds all of the
+ *  clip, or a take is being recorded. It stays open until this is answered,
+ *  or until it is closed again. */
+async function askToQuit({ recording }) {
+  const yes = await confirm(recording ? {
+    title: t("Quit while recording?"), submit: t("Quit without the recording"), focusCancel: true,
+    text: t("A recording is running. Close the window now and the whole of it is lost."),
+  } : {
+    title: t("Quit without saving?"), submit: t("Quit without saving"), focusCancel: true,
+    text: t("If you quit now, whatever is not saved in the open clip is lost: the edits since it was opened or last saved, or the whole take if it was recorded here and never saved."),
+  });
+  if (yes) command("quit", [true]);
+  else command("stay");
+}
+
+async function revert() {
+  if (await confirmRevert(state)) command("revert");
+}
+
 function edit(name) {
   return () => state?.has_audio && command(name);
 }
@@ -308,7 +337,7 @@ const MENUS = [
   { title: "&Edit", items: [
     { label: "&Undo", keys: "Ctrl+Z", run: () => command("undo"), enabled: () => Boolean(state?.can_undo) },
     { label: "R&edo", keys: "Ctrl+Y", run: () => command("redo"), enabled: () => Boolean(state?.can_redo) },
-    { label: "&Revert to original", run: () => command("revert"), enabled: () => Boolean(state?.can_revert) },
+    { label: "&Revert to original", run: revert, enabled: () => Boolean(state?.can_revert) },
     "-",
     { label: "Cu&t\tCtrl+X", run: edit("cut"), enabled: () => Boolean(state?.can_copy) },
     { label: "&Copy\tCtrl+C", run: edit("copy"), enabled: () => Boolean(state?.can_copy) },
@@ -795,7 +824,7 @@ function bind() {
   $("add-files").addEventListener("click", open);
   $("empty-open").addEventListener("click", open);
   $("undo").addEventListener("click", () => command("undo"));
-  $("revert").addEventListener("click", () => command("revert"));
+  $("revert").addEventListener("click", revert);
   $("zoom-full").addEventListener("click", () => view.full());
   $("zoom-selection").addEventListener("click", zoomToSelection);
   $("play").addEventListener("click", togglePlay);
@@ -831,21 +860,18 @@ function bind() {
 
   document.addEventListener("keydown", keyDown);
 
-  // files dropped on the window: the window gives their full paths, a plain
-  // browser does not
+  // files dropped on the window come back from it with their paths, as a
+  // "dropped" event; a plain browser tells nobody where they are
   document.addEventListener("dragover", (e) => { e.preventDefault(); app.classList.add("dragging"); });
   document.addEventListener("dragleave", (e) => {
     if (!e.relatedTarget) app.classList.remove("dragging");
   });
-  document.addEventListener("drop", async (e) => {
+  document.addEventListener("drop", (e) => {
     e.preventDefault();
     app.classList.remove("dragging");
-    const paths = [...(e.dataTransfer?.files || [])].map((f) => f.pywebviewFullPath).filter(Boolean);
-    // a manifest goes to its panel and leaves the clip alone
-    const audio = paths.some((p) => !p.toLowerCase().endsWith(".json"));
-    if (paths.length && audio && !(await mayOpenOver())) return;
-    if (paths.length) command("open_files", [paths]);
-    else if (e.dataTransfer?.files?.length) status(t("Dropping files needs the KudioStudio window; use Open here."));
+    if (!window.pywebview && e.dataTransfer?.files?.length) {
+      status(t("Dropping files needs the KudioStudio window; use Open here."));
+    }
   });
 }
 
@@ -938,6 +964,8 @@ async function boot() {
     else if (event.type === "overlay") spec.setOverlay(event.curve);
     else if (event.type === "monitor") onMonitor(event);
     else if (event.type === "tool") panels.select(event.id);
+    else if (event.type === "dropped") openDropped(event);
+    else if (event.type === "closing") askToQuit(event);
     else panels.event(event);
   }, (connected) => $("status-dot").classList.toggle("offline", !connected));
   applyState(await call("state"));

@@ -711,10 +711,11 @@ def test_every_page_file_is_packaged():
     assert "pywebview" in needs
 
 
-def test_kudio_5_is_the_floor_and_sounddevice_the_one_sound_backend():
+def test_kudio_5_0_1_is_the_floor_and_sounddevice_the_one_sound_backend():
     """kudio 5 draws the mel axis with mel_band_hz and records both kinds of take
     through sounddevice, which its [audio] brings, so 4.x is refused at install
-    and PyAudio is asked for nowhere."""
+    and PyAudio is asked for nowhere. 5.0.0 is refused too: its true peak brings
+    any rate up to 192 kHz, 6 GiB for a 2 MB file at 250 Hz."""
     try:
         import tomllib
     except ImportError:
@@ -727,7 +728,7 @@ def test_kudio_5_is_the_floor_and_sounddevice_the_one_sound_backend():
               if Requirement(spec).name == "kudio"]
     assert [sorted(r.extras) for r in kudios] == [["audio", "viz"], ["eval"], ["dnsmos"]]
     for r in kudios:
-        assert not r.specifier.contains("4.3.0") and r.specifier.contains("5.0.0"), r
+        assert not r.specifier.contains("5.0.0") and r.specifier.contains("5.0.1"), r
     every = [*project["dependencies"], *(s for specs in extras.values() for s in specs)]
     assert not [s for s in every if Requirement(s).name.lower() in ("pyaudio", "sounddevice")]
     assert extras["audio"] == []

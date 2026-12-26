@@ -7,6 +7,7 @@ from kudiostudio.session import (
     DEFAULT_CROSSFADE_MS,
     AudioSession,
     Marker,
+    RecordingError,
 )
 
 SR = 16000
@@ -464,6 +465,30 @@ def test_redo_puts_back_what_undo_took_out(session):
     assert session.markers == markers
     assert session.history == history
     assert session.redo() is False
+
+
+def test_nothing_changes_the_audio_while_a_take_is_recorded(session):
+    """The take replaces the audio as it lands, and the change with it."""
+    session.add_marker(0.8)
+    for _ in range(2):
+        session.set_selection(0.1, 0.2)
+        session.cut()
+    session.undo()
+    session.set_selection(0.3, 0.5)
+    held = session.clipboard_duration()
+    before = (session.y, session.markers, session.history, session.selection())
+    session.recording = True
+    for change in (session.cut, session.delete, session.paste, session.crop_to_selection,
+                   lambda: session.insert_silence(0.1), session.undo, session.redo,
+                   session.revert, lambda: session.set_audio(session.y / 2, session.sr),
+                   lambda: session.replace_selection(session.y[:10], undo_label="fx")):
+        with pytest.raises(RecordingError):
+            change()
+        after = (session.y, session.markers, session.history, session.selection())
+        assert after[0] is before[0] and after[1:] == before[1:]
+        assert session.clipboard_duration() == held and session.can_undo() and session.can_redo()
+    session.recording = False
+    assert session.redo()
 
 
 def test_an_edit_after_an_undo_leaves_nothing_to_redo(session):

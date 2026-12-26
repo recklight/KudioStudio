@@ -170,7 +170,6 @@ than no curve, so:
   keeps the result. Back on the edit, the contour is there again.
 - A take hides it, with everything else that belongs to the clip, while the
   plots show the take arriving. A take that lands drops it, as any new audio
-  does; a Stop that captured nothing, or a device that fails as it closes,
-  brings it back.
+  does; a Stop that captured nothing brings it back.
 - The mel and MFCC views hide it without dropping it.
 - Selecting, zooming and playing leave it alone.

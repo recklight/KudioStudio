@@ -13,6 +13,7 @@ from typing import Dict, Optional, Tuple
 
 import numpy as np
 
+from kudiostudio.session import RecordingError
 from kudiostudio.tools import enhance as tools
 from kudiostudio.web.commands import command
 from kudiostudio.web.panels.base import WebPanel
@@ -86,8 +87,12 @@ class EnhancePanel(WebPanel):
             out = np.asarray(out, dtype=np.float32)
             # wavelet reconstruction can return one extra sample on odd lengths
             n = min(len(out), len(before))
-            self.session.set_audio(out[:n], self.session.sr, undo_label=label,
-                                   keep_original=True, code=code)
+            try:
+                self.session.set_audio(out[:n], self.session.sr, undo_label=label,
+                                       keep_original=True, code=code)
+            except RecordingError:
+                self._show("—")             # not "Running …"; the job says why
+                raise
             self._show(tools.distance(before[:n], out[:n]))
             self.report(f"{label} finished.")
 

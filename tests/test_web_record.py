@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 
 import numpy as np
 import pytest
@@ -12,6 +13,7 @@ import pytest
 import kudio
 from kudiostudio import i18n
 from kudiostudio.tools import record as tools
+from kudiostudio.web import app as web_app
 from kudiostudio.web.monitor import MONITOR_REDRAW_EVERY
 from kudiostudio.web.studio import Prefs, Studio
 
@@ -236,6 +238,24 @@ def test_the_record_button_becomes_stop_and_the_mode_locks_while_a_take_runs(stu
     assert seen["stopped"] == {"label": "● Start", "mode_locked": False}
 
 
+def test_stop_stops_an_open_take_after_the_page_is_loaded_again(studio, panel):
+    """A page just loaded is back at the first mode, and the menu is locked
+    during a take: a Stop that went by the menu would be refused, and the take
+    run on to the length cap."""
+    started = _start(studio)
+    FakeRecorder.instances[-1].feed(np.full(1600, 0.2, np.float32))
+    seen = _page(studio, """
+        const record = primary();
+        seen.label = record.textContent;
+        await click(record);
+        seen.asked = lastCall("record");
+    """, record=[started])
+    assert seen["label"] == "■ Stop"
+    studio.call("record.record", seen["asked"])
+    assert not panel.streaming and not studio.session.recording
+    assert len(studio.session.y) == 1600
+
+
 def test_a_fixed_take_is_committed_and_checked(studio, monkeypatch):
     t = np.arange(16000) / 16000
     monkeypatch.setattr(kudio, "record", lambda seconds, sr, channels, device:
@@ -328,12 +348,13 @@ def test_the_page_is_told_whether_a_take_is_about_to_land(studio, panel, monkeyp
     def broken(self):
         raise OSError("the device went away")
 
-    monkeypatch.setattr(FakeRecorder, "stop", broken)
-    _start(studio)
-    FakeRecorder.instances[-1].feed(np.full(1600, 0.2, np.float32))
-    _start(studio)
+    for method in ("stop", "take"):           # what it had lands, unless that fails too
+        monkeypatch.setattr(FakeRecorder, method, broken)
+        _start(studio)
+        FakeRecorder.instances[-1].feed(np.full(1600, 0.2, np.float32))
+        _start(studio)
     ended = [e["landed"] for e in drain("monitor") if not e["on"]]
-    assert ended == [True, False, False]
+    assert ended == [True, False, True, False]
 
 
 def test_the_meter_reads_the_level_and_the_time(studio, panel):
@@ -637,3 +658,245 @@ def test_a_take_asks_before_it_replaces_audio_no_file_holds(studio):
         seen.records = asked.filter(([name]) => name === "record").length;
     """, record=[info, info])
     assert seen == {"asked": 2, "records": 2}
+
+
+# ----------------------------------------------- the clip during a recording
+
+LOCKED = ("The audio cannot be changed while recording — stop the recording first, or wait "
+          "for it to end.")
+
+
+def test_the_clip_cannot_be_changed_during_a_take(studio, panel, tone):
+    studio.call("open_files", [[str(tone)]])
+    studio.call("set_selection", [0.1, 0.2])
+    studio.call("copy")
+    studio.call("delete")
+    _start(studio)
+    clip, drain = studio.session.y, _events(studio)
+    for command, args in (("paste", []), ("undo", []), ("revert", []),
+                          ("insert_silence", [1.0]), ("effects.apply", ["gain", {"db": -6}])):
+        assert studio.call(command, args) is None
+        assert [e["text"] for e in drain("message")] == [LOCKED]
+        assert studio.session.y is clip
+    FakeRecorder.instances[-1].feed(np.full(1600, 0.2, np.float32))
+    _start(studio)                            # stop: the take itself goes in
+    assert len(studio.session.y) == 1600
+    studio.call("effects.apply", ["gain", {"db": -6}])
+    assert studio.session.can_undo()
+
+
+def _nothing(monkeypatch):
+    pass
+
+
+def _stop_fails(monkeypatch):
+    def broken(self):
+        raise OSError("the device went away")
+    monkeypatch.setattr(FakeRecorder, "stop", broken)
+
+
+def _read_fails(monkeypatch):
+    def broken(self):
+        raise OSError("the device went away")
+    monkeypatch.setattr(FakeRecorder, "drain", broken)
+
+
+def _take_breaks(monkeypatch):
+    FakeRecorder.instances[-1].feed(np.full(1600, 0.2, np.float32))
+
+    def broken(y):
+        raise ValueError("not audio")
+    monkeypatch.setattr(tools, "mono", broken)
+
+
+@pytest.mark.parametrize("ending", [_nothing, _stop_fails, _read_fails, _take_breaks])
+def test_the_clip_can_be_changed_again_however_a_take_ends(studio, panel, tone, monkeypatch,
+                                                           ending):
+    """Nothing captured, a device pulled out, a take that is no use: a clip
+    that stayed locked after one could only be saved by a restart."""
+    studio.call("open_files", [[str(tone)]])
+    _start(studio)
+    assert studio.session.recording
+    ending(monkeypatch)
+    for step in (panel.tick, lambda: _start(studio)):
+        try:
+            step()
+        except (OSError, ValueError):
+            pass
+    monkeypatch.undo()
+    assert not studio.session.recording
+    studio.call("effects.apply", ["gain", {"db": -6}])
+    assert studio.session.can_undo()
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_a_fixed_take_locks_the_clip_until_it_is_in(studio, tone, monkeypatch, works):
+    studio.call("open_files", [[str(tone)]])
+    clip, gate = studio.session.y, threading.Event()
+
+    def record(**kwargs):
+        gate.wait(5)
+        if not works:
+            raise OSError("no such device")
+        return np.full(1600, 0.2, np.float32)
+    monkeypatch.setattr(kudio, "record", record)
+    fixed = [tools.MODE_FIXED, 0.1, 16000, 1]
+    studio.call("record.record", fixed)
+    studio.call("record.record", fixed)               # refused, and changes nothing
+    studio.call("effects.apply", ["gain", {"db": -6}])
+    assert studio.session.recording and studio.session.y is clip
+    gate.set()
+    assert studio.jobs.wait(10)
+    assert not studio.session.recording
+    assert len(studio.session.y) == (1600 if works else len(clip))
+
+
+def test_an_open_take_does_not_start_during_a_fixed_one(studio, tone, monkeypatch):
+    """The fixed one would unlock the clip as it ends, with the other still running."""
+    gate = threading.Event()
+    monkeypatch.setattr(kudio, "record",
+                        lambda **_: gate.wait(5) and np.full(1600, 0.2, np.float32))
+    fixed = [tools.MODE_FIXED, 0.1, 16000, 1]
+    drain = _events(studio)
+    studio.call("record.record", fixed)
+    info = _start(studio)
+    assert not info["streaming"] and not FakeRecorder.instances
+    assert drain("message")[-1]["text"] == "A recording is already in progress."
+    assert studio.session.recording
+    gate.set()
+    assert studio.jobs.wait(10)
+    assert not studio.session.recording
+    # nor the other way round
+    assert _start(studio)["streaming"]
+    studio.call("record.record", fixed)
+    assert not studio.jobs.running() and studio.session.recording
+
+
+def test_the_mode_can_change_during_a_fixed_take_and_the_button_stays_as_it_was(studio):
+    info = studio.call("record.describe")
+    seen = _page(studio, """
+        const record = primary();
+        const look = () => [record.textContent, record.disabled];
+        await click(record);
+        seen.recording = look();
+        await choose("Mode", modes[1]);
+        seen.other_mode = look();
+        mounted.busy(false);
+        seen.over = look();
+        mounted.busy(true);                             // started by another page
+        await choose("Mode", modes[0]);
+        seen.elsewhere = look();
+    """, record=[{**info, "busy": True}])
+    assert seen["recording"] == seen["other_mode"] == seen["elsewhere"] == ["Recording…", True]
+    assert seen["over"] == ["● Start", False]
+
+
+def test_a_double_click_on_stop_stops_once(studio, panel, monkeypatch):
+    """The second press goes out before the first is answered. With the take
+    already in, it would start another one over it."""
+    monkeypatch.setattr(FakeCheckDevice, "inputs", [(0, "Microphone")])
+    monkeypatch.setattr(FakeCheckDevice, "default", 0)
+    started = _start(studio)
+    FakeRecorder.instances[-1].feed(np.full(1600, 0.2, np.float32))
+    seen = _page(studio, """
+        const presses = () => asked.filter(([name]) => name === "record").map(([, args]) => args);
+        primary().fire("click");
+        primary().fire("click");
+        await settle();
+        seen.sent = presses();
+        await click(primary());                         // answered, so the next one counts
+        seen.later = presses().length - seen.sent.length;
+    """, record=[{**started, "streaming": False}, started, started])
+    for args in seen["sent"]:
+        studio.call("record.record", args)
+    assert not panel.streaming and not studio.session.recording
+    assert studio.session.y.shape == (1600,)
+    assert len(seen["sent"]) == 1 and seen["later"] == 1
+
+
+@pytest.mark.parametrize("channels", [1, 2])
+def test_a_device_that_fails_as_it_stops_leaves_what_it_had_recorded(studio, panel, tone,
+                                                                     monkeypatch, channels):
+    studio.call("open_files", [[str(tone)]])
+    _start(studio)
+    shape = (8000, 2) if channels == 2 else 8000
+    FakeRecorder.instances[-1]._audio = np.full(shape, 0.2, np.float32)
+    _stop_fails(monkeypatch)
+    drain = _events(studio)
+    info = _start(studio)
+    assert not info["streaming"] and not studio.session.recording
+    assert studio.session.name == "recording" and studio.session.y.shape == (8000,)
+    assert studio.session.has_unsaved_audio()
+    assert drain("message")[-1]["text"] == (
+        "The device failed as the recording stopped, and the 0.50 s it had were kept — "
+        "OSError: the device went away")
+
+
+def test_a_device_that_does_not_open_locks_nothing(studio, monkeypatch):
+    def explode(**kwargs):
+        raise OSError("no such device")
+    monkeypatch.setattr(kudio, "StreamRecorder", explode)
+    _start(studio)
+    assert not studio.session.recording
+
+
+def test_a_plugin_that_records_by_itself_can_hand_its_take_over(studio):
+    """It may do so before it stops the monitor, so what the plots are showing
+    says nothing about the lock."""
+    studio.monitor.start(16000)
+    studio.session.set_audio(np.zeros(1600, np.float32), 16000, name="take")
+    assert studio.session.name == "take"
+
+
+def test_a_job_that_ends_during_a_recording_says_its_result_was_left_out(studio, panel, tone,
+                                                                         monkeypatch):
+    studio.call("open_files", [[str(tone)]])
+    clip, gate, enhance = studio.session.y, threading.Event(), studio.panel("enhance")
+
+    def slow(*args, **kwargs):
+        gate.wait(5)
+        return clip / 2
+    monkeypatch.setattr(enhance, "_operation", lambda *_: (slow, (), {}, "Wiener"))
+    monkeypatch.setattr("kudiostudio.web.panels.enhance.tools.script", lambda *_: "")
+    studio.call("enhance.denoise", ["wiener", {}])
+    _start(studio)
+    drain = _events(studio)
+    gate.set()
+    assert studio.jobs.wait(10)
+    assert [e["text"] for e in drain("message")] == [
+        "Enhance finished during the recording, so its result was not applied: the audio "
+        "cannot be changed until the recording ends."]
+    assert studio.session.y is clip
+    assert enhance.info()["result"] == "—"            # and not "Running Wiener …"
+
+
+def test_closing_during_a_take_asks_about_the_take(studio, panel):
+    drain = _events(studio)
+    _start(studio)
+    assert web_app.close_when_idle(studio, None) is False
+    assert [e["recording"] for e in drain("closing")] == [True]
+    studio.call("stay")
+    FakeRecorder.instances[-1].feed(np.full(1600, 0.2, np.float32))
+    _start(studio)
+    assert web_app.close_when_idle(studio, None) is False
+    assert [e["recording"] for e in drain("closing")] == [False]     # not saved yet
+
+
+@pytest.mark.parametrize("channels", [1, 2])
+def test_closing_while_a_take_is_being_stopped_asks(studio, panel, monkeypatch, channels):
+    """The X right after Stop: the device is closing, the channels are being
+    mixed, and the take is in no clip yet."""
+    closed, mono = [], tools.mono
+
+    def closing(result):
+        closed.append(web_app.close_when_idle(studio, None))
+        return result
+    monkeypatch.setattr(FakeRecorder, "stop", lambda self: closing(self._audio))
+    _start(studio)
+    shape = (1600, 2) if channels == 2 else 1600
+    FakeRecorder.instances[-1]._audio = np.full(shape, 0.2, np.float32)
+    monkeypatch.setattr(tools, "mono",
+                        lambda y: closing(mono(y)) if studio.session.recording else mono(y))
+    _start(studio)                                    # Stop
+    assert closed == [False, False]
+    assert not studio.session.recording and studio.session.y.shape == (1600,)

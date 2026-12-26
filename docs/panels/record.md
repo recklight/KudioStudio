@@ -146,10 +146,9 @@ replaces it, rather than blanking out the end of what was just recorded. The
 take then opens like a file: the whole of it on screen, and a colour scale of
 its own.
 
-A Stop that captured nothing, or a device that fails as it closes, leaves the
-clip that was open where it was, and the plots go back to it as it was before
-the take: the same zoom, its markers, selection and loudness curve, and the
-pitch contour if one was drawn.
+A Stop that captured nothing leaves the clip that was open where it was, and
+the plots go back to it as it was before the take: the same zoom, its markers,
+selection and loudness curve, and the pitch contour if one was drawn.
 
 ## Monitor through
 
@@ -241,6 +240,12 @@ So when the open clip holds something no file does, **● Record** (or
 clip?** **Cancel** leaves everything as it was. Opening a file asks the same
 way, and [Before a clip is replaced](../editing.md#before-a-clip-is-replaced)
 says when it does.
+
+While it records, the clip that is open cannot be changed. The take would
+replace the change as soon as it lands, so a paste, an undo or an effect is
+refused, and the status bar says to stop the recording first. A denoiser that
+was already running finishes, its result is not applied, and the status bar
+says that too.
 
 The take is called `recording` and has no file behind it, so it does not join
 **Files**; **File → Save As…** writes it out. An

@@ -69,7 +69,8 @@ Undo took out, markers and all, until a new edit is made or a marker is
 added, renamed or removed: Redo would bring back the marker list from before
 that change. **Revert to original** goes straight back to the file as it was
 opened: it drops every edit at once, clears the markers, and cannot be
-undone.
+undone. With edits you have not saved it asks first, **Revert to original?**;
+**Cancel** keeps them.
 
 The edits behind a script export are kept in full, so an edit too old for the
 undo list is still in the [script](#your-edits-as-a-script). It is still in
@@ -77,16 +78,30 @@ the audio, after all.
 
 ## Before a clip is replaced
 
-Opening a file, with **Open**, from **Files**, by dropping it on the window or
-with a manifest row's **Open**, and recording a take both replace the clip
-that is open. When the clip holds something no file does, an edit made since
-it was opened or last saved or a take never written to a file, the window
-asks first, **Open another file?** for a file and **Record over the open
-clip?** for a take, and **Cancel** leaves everything as it was. A clip just
-opened or saved, or one undone back to a point a file holds, is replaced
-without a question, because nothing would be lost. **Ask before unsaved audio
-is replaced** in [Settings](window.md#settings) turns the question off for
-everything.
+Opening a file, with **Open**, from **Files**, by dropping it on the window,
+with a manifest row's **Open** or from the Survey panel, and recording a take
+both replace the clip that is open. When the clip holds something no file
+does, an edit made since it was opened or last saved or a take never written
+to a file, the window asks first, **Open another file?** for a file and
+**Record over the open clip?** for a take, and **Cancel** leaves everything as
+it was. A clip just opened or saved, or one undone back to a point a file
+holds, is replaced without a question, because nothing would be lost.
+
+Closing the window, by its close button or with **File → Quit**, asks in the
+same cases, **Quit without saving?**, once any running job has finished. On
+Windows the window comes to the front to ask, minimized or behind another one;
+while you work in another program, Windows may flash its taskbar button
+instead. Close it again with the question still open and it closes, so a page
+that has stopped responding cannot keep it there. An open-ended take that is
+still running is asked about as well, **Quit while recording?**, since closing
+the window would lose it.
+
+**Cancel** has the focus in all of these questions, and in the one before
+[Revert to original](#undo-and-revert), so Enter and the space bar never lose
+an edit.
+
+**Ask before unsaved audio is replaced** in [Settings](window.md#settings)
+turns the question off for everything, **Revert to original** included.
 
 ## A/B against the original
 

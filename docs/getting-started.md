@@ -6,7 +6,7 @@
 pip install kudiostudio
 ```
 
-KudioStudio needs Python 3.10 or newer, and kudio 5.0 or newer, which
+KudioStudio needs Python 3.10 or newer, and kudio 5.0.1 or newer, which
 computes the analysis, every measure the [Metrics](panels/metrics.md) panel
 shows and every check the [Survey](panels/survey.md) panel runs, and plays and
 records through sounddevice; pip brings it along. The window is a page the program serves to itself, drawn through

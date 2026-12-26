@@ -130,10 +130,32 @@ MESSAGES = {
         'ValueError: 它的 id {} 是視窗本身指令的名稱',
     'Record over the open clip?':
         '要錄音取代目前開啟的音訊嗎？',
-    'It replaces the clip that is open, and what no file holds goes with it: its edits since it was last saved, or the whole of a take never written to a file.':
-        '目前開啟的音訊會被取代，沒有任何檔案保存的部分會跟著不見：上次儲存之後的編輯，或從沒寫成檔案的整段錄音。',
+    'It replaces the open clip, and whatever is not saved in it is lost: the edits since it was opened or last saved, or the whole take if it was recorded here and never saved.':
+        '目前開啟的音訊會被取代，還沒存檔的部分就沒了：開啟或上次存檔之後的編輯，或在這裡錄下、還沒存過檔的整段錄音。',
+    'Revert to original?':
+        '要還原為原始音訊嗎？',
+    'Revert':
+        '還原',
+    'Every edit is dropped, the unsaved ones too, and the markers are cleared. Undo cannot bring them back.':
+        '全部的編輯都會捨棄，還沒存檔的也一樣，標記也會清掉，按「復原」也拿不回來。',
     'Open another file?':
         '要開啟另一個檔案嗎？',
+    'Quit without saving?':
+        '不儲存就結束嗎？',
+    'Quit without saving':
+        '不儲存，結束',
+    'If you quit now, whatever is not saved in the open clip is lost: the edits since it was opened or last saved, or the whole take if it was recorded here and never saved.':
+        '現在結束，目前的音訊還沒存檔的部分就沒了：開啟或上次存檔之後的編輯，或在這裡錄下、還沒存過檔的整段錄音。',
+    'Quit while recording?':
+        '還在錄音，要結束嗎？',
+    'Quit without the recording':
+        '不要這段錄音，結束',
+    'A recording is running. Close the window now and the whole of it is lost.':
+        '正在錄音，現在關掉視窗，這一段就沒了。',
+    'The audio cannot be changed while recording — stop the recording first, or wait for it to end.':
+        '錄音時不能修改音訊 — 請先停止錄音，或等它錄完。',
+    '{} finished during the recording, so its result was not applied: the audio cannot be changed until the recording ends.':
+        '{}在錄音途中做完，結果沒有套用：錄音結束之前不能修改音訊。',
     '&User guide':
         '使用說明(&U)',
     'The user guide opens in your browser: {}':
@@ -182,6 +204,10 @@ MESSAGES = {
         '找不到：{} — 沒有放進檔案清單。',
     'Not found: {} and {} more — left out of the Files list.':
         '找不到：{} 和另外 {} 個 — 沒有放進檔案清單。',
+    'Not opened: {} — the window could not tell where it is on disk. Open it from the File menu instead.':
+        '沒有開啟：{} — 視窗查不到它在磁碟上的位置，請改從「檔案」選單開啟。',
+    'Not opened: {} and {} more — the window could not tell where they are on disk. Open them from the File menu instead.':
+        '沒有開啟：{} 和另外 {} 個 — 視窗查不到它們在磁碟上的位置，請改從「檔案」選單開啟。',
     'Save failed — {}: {}':
         '儲存失敗 — {}: {}',
     'Saved as WAV, FLAC or AIFF only — {} asks for {}.':
@@ -1215,6 +1241,8 @@ MESSAGES = {
         '峰值 {} dBFS',
     'Recording failed — {}':
         '錄音失敗 — {}',
+    'The device failed as the recording stopped, and the {} s it had were kept — {}':
+        '停止錄音時裝置出錯，已經錄到的 {} 秒有留下來 — {}',
     'Playback failed — {}':
         '播放失敗 — {}',
     'The recording replaces the current audio and becomes the new baseline for Undo and Metrics. Needs kudio[audio]. Every take is checked for clipping and level as soon as it lands — a clipped take is best redone, since nothing downstream can undo it.':
@@ -1771,8 +1799,8 @@ MESSAGES = {
         'inferno、magma、viridis 和 cividis 從頭到尾亮度變化均勻；gray 適合列印。',
     'Only when the window is started with no file named.':
         '只在啟動時沒有指定檔案的情況下。',
-    'Off, opening a file or recording over an edit no file holds goes ahead without a question.':
-        '關閉後，若目前的編輯還沒存成任何檔案，開啟檔案或錄音時會直接取代，不再詢問。',
+    'Off, opening a file, recording, reverting to the original or quitting goes ahead without a question, and edits or recordings not saved are lost.':
+        '關閉後，開啟檔案、錄音、還原為原始音訊或結束程式時不再詢問，還沒存檔的編輯和錄音就沒了。',
     'Not changed — {}.':
         '沒有變更 — {}。',
     'Settings restored to their defaults.':

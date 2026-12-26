@@ -153,7 +153,7 @@ milliseconds: [Every join crossfades](editing.md#every-join-crossfades).
 |---|---|
 | ++ctrl+o++ / ++ctrl+shift+s++ | Open / Save As |
 | ++ctrl+shift+e++ | Save the selection as its own file |
-| ++ctrl+q++ | Quit, after a running job, never in the middle of one |
+| ++ctrl+q++ | Quit, after a running job, never in the middle of one; edits no file holds are [asked about](editing.md#before-a-clip-is-replaced) first |
 | ++ctrl+z++ | Undo the last edit |
 | ++ctrl+y++ / ++ctrl+shift+z++ | Redo what Undo took out |
 | ++ctrl+x++ / ++ctrl+c++ / ++ctrl+v++ / ++del++ | Cut / copy / paste / delete the selection |
@@ -199,7 +199,7 @@ it is used, above the spectrogram.
 | **Colours** | The spectrogram's colour map. inferno, magma, viridis and cividis get lighter evenly from one end to the other, so a level looks the same anywhere on the plot; gray is for printing | inferno |
 | **Output folder** | Where every save dialog starts: Save As, the exported image and script, markers, and the files panels and plugins write. **Last saved to** empties it, and the dialogs start in the folder last saved to again. A save never starts in a folder that cannot be written to, such as a read-only share of recordings: the status line names that folder once and the dialog starts in your home folder | empty |
 | **Open the last file at start** | Opens the file the window last had when it is started with no file named, if the file is still there | off |
-| **Ask before unsaved audio is replaced** | Off, opening a file or recording over an edit no file holds goes ahead without the question in [Before a clip is replaced](editing.md#before-a-clip-is-replaced) | on |
+| **Ask before unsaved audio is replaced** | Off, opening a file, recording, reverting to the original or quitting goes ahead without the question in [Before a clip is replaced](editing.md#before-a-clip-is-replaced), and edits or recordings not saved are lost | on |
 | **API key**, **Model** | Claude's key and model for the [Claude](panels/ask-claude.md) panel: **Save the key**, **Test**, which lists the models the key can use, **Remove the key**, and **Get a key…** for the Console. The key goes to the system's credential store, not to this file | none; Automatic |
 
 In a browser the size is the page's own and does not touch the browser's zoom,

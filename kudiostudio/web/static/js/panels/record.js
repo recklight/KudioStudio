@@ -66,13 +66,16 @@ export async function mount(root, ctx) {
   root.append(box.el, ui.hint(info.note));
 
   let streaming = info.streaming;
+  let busy = info.busy;         // a fixed length is being recorded
   let unsaved = false;          // the window's word: a take would lose audio
   const isStream = () => mode.value === info.modes[1];
 
   function params() {
     const sr = Number.parseInt(rate.value, 10);
     return {
-      mode: mode.value,
+      // Stop, whatever the menu says: a page loaded during a take is back at
+      // the first mode
+      mode: streaming ? info.modes[1] : mode.value,
       seconds: seconds.value,
       sr: Number.isFinite(sr) && sr > 0 ? sr : 16000,
       channels: channels.value,
@@ -107,7 +110,7 @@ export async function mount(root, ctx) {
       .catch(() => "");
   }
 
-  function syncButtons(busy = false) {
+  function syncButtons() {
     const stream = isStream();
     seconds.input.disabled = stream;
     // only an open take has a stream to monitor, and its method is fixed
@@ -119,14 +122,24 @@ export async function mount(root, ctx) {
     record.disabled = busy && !streaming;
   }
 
+  let sent = false;             // a press that has not been answered yet
+
   async function go() {
+    // the second click of a double click on Stop arrives with the take already
+    // in, and would start another one over it
+    if (sent) return;
     const p = params();
     // a take replaces the open clip, so ask while the microphone is still
     // idle; Stop on a running take has nothing left to ask
     if (!streaming && unsaved && !(await ctx.dialogs.confirmReplace({
       title: t("Record over the open clip?"), submit: t("Record"),
     }))) return;
-    show(await ctx.call("record", [p.mode, p.seconds, p.sr, p.channels, p.device, p.monitor]));
+    sent = true;
+    try {
+      show(await ctx.call("record", [p.mode, p.seconds, p.sr, p.channels, p.device, p.monitor]));
+    } finally {
+      sent = false;
+    }
   }
 
   function level(db, elapsed) {
@@ -144,7 +157,8 @@ export async function mount(root, ctx) {
     take.show(t(state.take[0]), state.take[1]);
     monitorText.textContent = t(state.monitor[0]);
     monitorText.classList.toggle("warn", state.monitor[1] === "warn");
-    syncButtons(state.busy);
+    busy = state.busy;
+    syncButtons();
   }
 
   level(info.meter_floor, 0);
@@ -158,6 +172,6 @@ export async function mount(root, ctx) {
       if ("meter" in e) level(e.meter, e.elapsed);
       if (e.monitor_text) monitorText.textContent = t(e.monitor_text);
     },
-    busy(on) { syncButtons(on); },
+    busy(on) { busy = on; syncButtons(); },
   };
 }
