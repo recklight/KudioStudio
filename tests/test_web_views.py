@@ -1635,7 +1635,8 @@ def test_revert_with_no_unsaved_edit_asks_nothing(page, studio, tone, tmp_path, 
         studio.commands["choose_path"] = lambda *_, **__: {"path": str(tmp_path / "half.wav")}
         page.run("""
             $("save").dispatch("click");
-            await until(() => answered.includes("save_as"));
+            // the answer can be back before the page has read what it says
+            await until(() => $("file-name").textContent === "half.wav");
         """)
         assert studio.session.has_history() and not studio.session.has_unsaved_audio()
     else:
