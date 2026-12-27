@@ -9,6 +9,7 @@ where none of them is installed or the one found will not start.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import subprocess
 import threading
@@ -297,6 +298,23 @@ CHECKS = """
       .found-foot, .excerpt-foot, .check-go, .run-stop, .source, .listen)`)
     .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.className} ${e.textContent}`);
 """
+
+
+def _choose(window, folder) -> None:
+    """*folder* is dropped on the page of the checks, and the page has it listed. The one
+    chosen before is on it until then: a test that is run at more than one size needs a
+    folder of its own for each, or it goes on with what the last one left."""
+    studio, page, _ = window
+    studio.events.publish("dropped", paths=[str(folder)], folders=[str(folder)], unplaced=[])
+    page.wait(f"""(() => {{
+      const card = document.querySelector("#check-start .source");
+      return card?.querySelector(".source-name").textContent === {json.dumps(str(folder))}
+        // there is a Stop on it while the files are being counted
+        && [...card.querySelectorAll("button")].every((b) => b.textContent !== "Stop")
+        && !document.querySelector(".check-go .btn.primary").disabled;
+    }})()""", what=f"{folder.name} to be listed")
+
+
 SIZES = pytest.mark.parametrize("size, zoom", [(WINDOW_SIZE, 1), (SMALLEST, 1), ((1650, 960), 1.5)],
                                 ids=["default", "smallest", "at 150%"])
 
@@ -332,17 +350,14 @@ def _press(page, key: str, text: str = "", modifiers: int = 0) -> None:
 def test_the_page_before_the_run(window, checks, size):
     """What was chosen and what starts it are in view, and the checks beside what the one that
     is picked is about."""
-    studio, page, scratch = window
+    _, page, scratch = window
     if page.js("document.getElementById('check-start').hidden"):
         page.click("document.getElementById('found-again')")
-    folder = scratch / "a folder with a long name for the recordings of the second day"
-    folder.mkdir(exist_ok=True)
+    folder = scratch / str(size[0]) / "a folder with a long name for the recordings of the second day"
+    folder.mkdir(parents=True)
     kudio.save_wave(folder / "a.wav", np.full(800, 0.1, np.float32), 8000)
     (folder / "notes.m4a").write_bytes(b"")
-    studio.events.publish("dropped", paths=[str(folder)], folders=[str(folder)], unplaced=[])
-    page.wait("document.querySelector('.source-name')?.textContent.includes('second day')"
-              " && document.querySelector('.check-go .btn.primary')?.disabled === false",
-              what="the folder")
+    _choose(window, folder)
     got = checks("""
       document.querySelector('[data-check=level]').click();
       const [main, side, go] = ["start-main", "start-side", "check-go"].map((id) => box($(id)));
@@ -417,18 +432,15 @@ def test_a_click_on_the_name_of_a_check(window, checks):
 
 
 @SIZES
-def test_a_long_path_leaves_room_for_what_came_of_it(window, checks):
+def test_a_long_path_leaves_room_for_what_came_of_it(window, checks, size):
     """The folder's own name is the last of it to go, and the facts are all there."""
-    studio, page, scratch = window
+    _, page, scratch = window
     if page.js("document.getElementById('check-start').hidden"):
         page.click("document.getElementById('found-again')")
-    folder = scratch / ("a folder with a long name " * 3).strip() / "and another one" / "day 2"
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = scratch / str(size[0]) / ("a folder with a long name " * 3).strip() / "and another one" / "day 2"
+    folder.mkdir(parents=True)
     kudio.save_wave(folder / "a.wav", np.full(8000, 0.1, np.float32), 8000)
-    studio.events.publish("dropped", paths=[str(folder)], folders=[str(folder)], unplaced=[])
-    page.wait("document.querySelector('.source-name')?.textContent.endsWith('day 2')"
-              " && document.querySelector('.check-go .btn.primary')?.disabled === false",
-              what="the folder")
+    _choose(window, folder)
     page.click("document.querySelector('.check-go .btn.primary')")
     page.wait("!document.getElementById('check-results').hidden"
               " && document.getElementById('found-run').textContent.includes('day 2')",
@@ -488,10 +500,7 @@ def test_a_question_outlasts_the_double_click_that_opened_it(window, checks):
     folder = scratch / "asked"
     folder.mkdir()
     kudio.save_wave(folder / "a.wav", np.full(8000, 0.1, np.float32), 8000)
-    studio.events.publish("dropped", paths=[str(folder)], folders=[str(folder)], unplaced=[])
-    page.wait("document.querySelector('.source-name')?.textContent.endsWith('asked')"
-              " && document.querySelector('.check-go .btn.primary')?.disabled === false",
-              what="the folder")
+    _choose(window, folder)
     page.click("document.querySelector('.check-go .btn.primary')")
     page.wait("!document.getElementById('check-results').hidden", what="the results")
     with studio.lock:
@@ -547,7 +556,7 @@ def test_nothing_is_dropped_past_a_box(window):
 @pytest.mark.parametrize("size, zoom", [(SMALLEST, 1)], ids=["smallest"])
 def test_a_long_list_is_left_with_the_tab_key(window, checks):
     """Its lines are built again as it scrolls, and the key goes on from where it was."""
-    studio, page, scratch = window
+    _, page, scratch = window
     if page.js("document.getElementById('check-start').hidden"):
         page.click("document.getElementById('found-again')")
     folder = scratch / "long"
@@ -557,10 +566,7 @@ def test_a_long_list_is_left_with_the_tab_key(window, checks):
     for i in range(30):
         y[0] = i / 100
         kudio.save_wave(folder / f"take_{i:02d}.wav", y, 8000)
-    studio.events.publish("dropped", paths=[str(folder)], folders=[str(folder)], unplaced=[])
-    page.wait("document.querySelector('.source-name')?.textContent.includes('long')"
-              " && document.querySelector('.check-go .btn.primary')?.disabled === false",
-              what="the folder")
+    _choose(window, folder)
     page.click("document.querySelector('.check-go .btn.primary')")
     page.wait("!document.getElementById('check-results').hidden"
               " && document.querySelector('.found-more')", what="the results")
@@ -634,24 +640,21 @@ def test_the_page_with_nothing_chosen(window, checks, size):
 
 @SIZES
 def test_the_page_of_a_run(window, checks, size, monkeypatch):
-    studio, page, scratch = window
+    _, page, scratch = window
     if page.js("document.getElementById('check-start').hidden"):
         page.click("document.getElementById('found-again')")
-    folder = scratch / "running"
-    folder.mkdir(exist_ok=True)
+    folder = scratch / str(size[0]) / "running"
+    folder.mkdir(parents=True)
     for i in range(4):
         kudio.save_wave(folder / f"take_{i}.wav", np.full(800, 0.1, np.float32), 8000)
     go, run = threading.Event(), survey.run_checks
 
     def slow(files, made, progress, stop, each):
-        progress("", 1.5, 4, "day 1/" + "a very long name " * 9 + ".wav")
+        progress("", 1.5, 4, "day 1/" + "a very long name " * 20 + ".wav")
         assert go.wait(20)
         return run(files, made, progress=progress, stop=stop, each=each)
     monkeypatch.setattr(survey, "run_checks", slow)
-    studio.events.publish("dropped", paths=[str(folder)], folders=[str(folder)], unplaced=[])
-    page.wait("document.querySelector('.source-name')?.textContent.includes('running')"
-              " && document.querySelector('.check-go .btn.primary')?.disabled === false",
-              what="the folder")
+    _choose(window, folder)
     page.click("document.querySelector('.check-go .btn.primary')")
     page.wait("document.querySelector('.run-now')?.textContent.startsWith('day 1')", what="the run")
     got = checks("""
@@ -672,21 +675,18 @@ def test_the_page_of_a_run(window, checks, size, monkeypatch):
 
 @SIZES
 def test_the_page_of_the_results(window, checks, size, zoom):
-    studio, page, scratch = window
+    _, page, scratch = window
     if page.js("document.getElementById('check-start').hidden"):
         page.click("document.getElementById('found-again')")
-    folder = scratch / "found"
-    folder.mkdir(exist_ok=True)
+    folder = scratch / str(size[0]) / "found"
+    folder.mkdir(parents=True)
     y = (0.1 * np.sin(2 * np.pi * 440 * np.arange(16000) / 8000)).astype(np.float32)
     for i in range(6):
         y[4000 + 800 * i:4800 + 800 * i] = 0
         kudio.save_wave(folder / f"take_{i}.wav", y, 8000)
     (folder / "0.wav").write_text("not a recording")
     (folder / "notes.m4a").write_bytes(b"")
-    studio.events.publish("dropped", paths=[str(folder)], folders=[str(folder)], unplaced=[])
-    page.wait("document.querySelector('.source-name')?.textContent.includes('found')"
-              " && document.querySelector('.check-go .btn.primary')?.disabled === false",
-              what="the folder")
+    _choose(window, folder)
     page.click("document.querySelector('.check-go .btn.primary')")
     page.wait("!document.getElementById('check-results').hidden"
               " && document.querySelectorAll('.found-line.file').length > 6", what="the results")
@@ -788,10 +788,7 @@ def test_a_file_opened_from_the_checks_fills_its_plot(window, checks, monkeypatc
     # with a file open already it would begin with the page that is not to be seen yet
     monkeypatch.setitem(studio.commands, "first_page", lambda: {"page": "check", "tool": ""})
     page.open(page.js("location.href"))
-    studio.events.publish("dropped", paths=[str(folder)], folders=[str(folder)], unplaced=[])
-    page.wait("document.querySelector('.source-name')?.textContent.includes('levels')"
-              " && document.querySelector('.check-go .btn.primary')?.disabled === false",
-              what="the folder")
+    _choose(window, folder)
     page.click("document.querySelector('.check-go .btn.primary')")
     seen = []
     for name in levels:
@@ -906,23 +903,31 @@ def test_the_trace_fades_to_its_middle_in_the_dark_look_only(window, looks):
     assert sum(dark["middle"]) < 0.8 * sum(dark["top"])
 
 
-def test_a_long_path_in_a_panel_goes_on_the_next_line(window):
-    """There is no space in it to break at, and the column scrolled sideways."""
+def test_what_is_long_in_a_panel_goes_on_the_next_line(window):
+    """A path has no space to break at, and a button is as long as its words are in the font
+    there is. The column scrolled sideways."""
     _, page, _ = window
     tools = page.js("[...document.querySelectorAll('#rail [data-tool]')].map((b) => b.dataset.tool)")
-    wide, lines = {}, 0
+    wide, cut, lines, named = {}, [], 0, 0
     for tool in tools:
         page.tool(tool)
-        room, wanted, count = page.js("""(() => {
+        room, wanted, count, buttons = page.js("""(() => {
           const panel = document.getElementById('panel');
           const said = [...panel.querySelectorAll('.readout-line, .verdict, .hint, .scope-line')]
             .filter((e) => e.getClientRects().length);
           for (const line of said) line.textContent = 'C:/recordings_of_november/'.repeat(8);
-          return [panel.clientWidth, panel.scrollWidth, said.length];
+          const buttons = [...panel.querySelectorAll('.button-row.wrap .btn')]
+            .filter((e) => e.getClientRects().length);
+          for (const b of buttons) b.append(', and every other one like it in the list'.repeat(3));
+          return [panel.clientWidth, panel.scrollWidth, said.length, buttons.map(
+            (b) => b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1)];
         })()""")
         lines += count
+        named += len(buttons)
+        if any(buttons):
+            cut.append(tool)
         if wanted > room:
             wide[tool] = wanted - room
     page.open(page.js("location.href"))
     page.click("document.getElementById('page-edit')")
-    assert lines > 10 and wide == {}
+    assert lines > 10 and named > 10 and wide == {} and cut == []

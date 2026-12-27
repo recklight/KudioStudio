@@ -143,7 +143,15 @@
 :is(.check-go, .found-busy) .check-track { flex: 1 1 200px; }
 :is(.check-go, .found-busy) .check-line { flex: 2 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
-.check-run { height: 100%; overflow-y: auto; display: grid; place-items: center; padding: var(--s5); }
+/* as wide as the window, however long the name of the file that is being checked is */
+.check-run {
+  height: 100%;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  padding: var(--s5);
+}
 .run-box { width: min(720px, 100%); display: flex; flex-direction: column; gap: var(--s4); }
 .run-box h1 { overflow-wrap: anywhere; user-select: text; }
 .run-box .hint { margin: 0; }
