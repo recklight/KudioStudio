@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""KudioStudio — a desktop workbench for the `kudio` audio toolkit.
+"""KudioStudio goes through a folder of recordings and says which ones have a
+problem and at what second, and opens a recording to look at, edit and measure.
 
-Every panel in the UI is a thin, interactive shell around a documented
-``kudio`` function, so anything you do here has a one-line scripting
-equivalent.
+The checks and the panels run documented functions of `kudio`, and each panel
+shows the call its controls make.
 
     python -m kudiostudio        # or: kudiostudio
 """
-__version__ = "2.4.1"
+__version__ = "2.5.0"
 __author__ = "RL"
 
 __all__ = ["__version__", "__author__"]

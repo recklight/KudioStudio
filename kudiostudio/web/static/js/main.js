@@ -2,10 +2,11 @@
 // the Studio behind the local server, and keeps them in step with its events.
 
 import { call, listen } from "./api.js";
+import { CheckPage } from "./check.js";
 import { plotMenuItems, showContextMenu } from "./contextmenu.js";
-import { about, ask, askNumber, choosePath, confirm, confirmReplace, confirmRevert } from "./dialogs.js";
-import { clock, hertz, level } from "./format.js";
-import { load as loadTable, t, translatePage } from "./i18n.js";
+import { about, ask, askNumber, choosePath, confirm, confirmReplace } from "./dialogs.js";
+import { baseName, clock, hertz, level, stamp } from "./format.js";
+import { load as loadTable, put, t, translatePage } from "./i18n.js";
 import { fillIcons, loadIcons, svg } from "./icons.js";
 import { MarkerList } from "./markers.js";
 import { MenuBar, menuText } from "./menus.js";
@@ -41,6 +42,8 @@ let levelsVersion = -1;
 let loudness = null;          // { curve, shortTerm } for the audio on screen
 let live = null;              // { span, call } while a take is running
 let liveEnded = false;        // a take has just ended; its audio is on its way
+let arrival = null;           // what cameFrom() was given, while the file opened from the checks is open
+let tabbed = false;           // Tab was the last to move the focus, not the mouse
 const busy = new Map();       // owner -> label, while a job runs
 
 // A length change below this is the same clip: frame-based processing does
@@ -68,7 +71,63 @@ const markers = new MarkerList({
   apply: (s) => applyState(s),
   seek: (time) => { setPlayhead(time); command("seek", [time]); view.follow(time); },
 });
-const panels = new Panels({ apply: (s) => applyState(s), status, state: () => state });
+const panels = new Panels({ apply: (s) => applyState(s), status, state: () => state,
+                            pages: { survey: () => showPage("check") } });
+let page = "";                // "check", where a lot of recordings are checked, or "edit"
+let told = "";                // what the status bar was last given to say of a check
+const check = new CheckPage(panels.context({ id: "survey" }), {
+  guide: () => command("open_guide"), quit, settings: openSettings, size: stepZoom, mayOpenOver,
+  edit: () => showPage("edit"), cameFrom,
+  // the other page has it at the top; the next run takes it away, as it is of the one before
+  finished: (text) => { if (page === "edit") status(told = text); },
+  starts: () => { if (spoken === told) status(""); },
+});
+
+// ------------------------------------------------------------------ pages
+
+/** Change to the page *name*; what plays on the one that is left stops. False for the checks
+ *  while a take is being recorded, or what is played there would be in it. */
+async function showPage(name) {
+  if (name === page) return true;
+  if (name === "check" && (live || busy.has("record"))) {
+    status(t("Stop the recording first: it would pick up what is played on that page."), true);
+    return false;
+  }
+  page = name;
+  app.dataset.page = name;
+  $("page-edit").classList.toggle("active", name === "edit");
+  $("page-check").classList.toggle("active", name === "check");
+  menuBar.close();
+  menuBar.menus = name === "check" ? CHECK_MENUS : MENUS;
+  menuBar.render();
+  if (name === "edit") {
+    check.leave();
+    // the list could not be scrolled to a file that was opened while it was not on show
+    $("file-list").querySelector(".current")?.scrollIntoView?.({ block: "nearest" });
+  } else {
+    command("stop");
+    await check.open();
+  }
+  return true;
+}
+
+/** The file on show was opened from the checks: number *at* of the *of* files that something
+ *  was found in. *label* is what that is called, *start* is where it is, or null, and *text*
+ *  says all of it. The row of buttons says so, with a way back, until another file is opened;
+ *  null takes it away. */
+function cameFrom(found) {
+  arrival = found && { ...found, opened: state.opened };
+  renderArrival();
+}
+
+function renderArrival() {
+  $("from-check").hidden = !arrival;
+  if (!arrival) return;
+  const { at, of, label, start, text } = arrival;
+  const said = [t(label || text), label && start !== null && stamp(start)].filter(Boolean);
+  $("from-check-said").textContent = put("From the check, {} of {}: {}", at, of, said.join(" "));
+  $("from-check-said").title = t(text);
+}
 
 // --------------------------------------------------------------- commands
 
@@ -88,7 +147,7 @@ async function command(name, args = [], kwargs = {}) {
 /** Whether to go on with opening a file over the clip: at once when a file
  *  holds everything in it, and after asking when something would be lost. */
 async function mayOpenOver() {
-  if (!state?.unsaved) return true;
+  if (!state?.would_lose) return true;
   return confirmReplace({ title: t("Open another file?"), submit: t("Open") });
 }
 
@@ -104,13 +163,19 @@ async function open() {
 }
 
 /** What was dropped on the window, as the window tells it: the page itself
- *  never learns where a dropped file is. *unplaced* are the names of those
- *  the window could not place either. */
-async function openDropped({ paths, unplaced }) {
+ *  never learns where a dropped file is. A folder is there to be checked, with
+ *  whatever came along. *unplaced* are the names of those the window could not
+ *  place either. */
+async function openDropped({ paths, folders = [], unplaced }) {
+  if (folders.length) {
+    if (await showPage("check")) check.choose("folder", paths, unplaced);
+    return;
+  }
+  if (!paths.length && page === "check") { check.leftOut(unplaced); return; }
   // a manifest goes to its panel and leaves the clip alone
   const audio = paths.some((p) => !p.toLowerCase().endsWith(".json"));
   if (audio && !(await mayOpenOver())) return;
-  command("open_dropped", [paths, unplaced]);
+  if (await command("open_dropped", [paths, unplaced])) showPage("edit");
 }
 
 async function openManifest() {
@@ -202,9 +267,8 @@ async function saveTo(kind, commandName, title, types) {
   // written over, so the server asks for one
   const target = answer?.confirm_replace;
   if (!target) return;
-  const name = target.path.split(/[\\/]/).pop();
   const yes = await confirm({
-    title: t(`Replace ${name}?`), submit: t("Replace"),
+    title: put("Replace {}?", baseName(target.path)), submit: t("Replace"),
     text: target.source ? t("It is the file this audio was opened from.") : "",
     focusCancel: true,
   });
@@ -212,6 +276,10 @@ async function saveTo(kind, commandName, title, types) {
 }
 
 const saveAs = () => state?.has_audio && saveTo("audio", "save_as", "Save audio as", AUDIO_SAVE_TYPES);
+/** Into the file it was saved in last, or as Save As when there is none yet. */
+async function save() {
+  if (state?.has_audio && (await command("save"))?.save_as) saveAs();
+}
 const saveSelection = () => state?.can_copy
   && saveTo("selection", "save_selection", "Save selection as", AUDIO_SAVE_TYPES);
 const exportScript = () => state?.has_history
@@ -294,22 +362,24 @@ async function quit() {
 }
 
 /** The window is closing, by its X or by Quit, and no file holds all of the
- *  clip, or a take is being recorded. It stays open until this is answered,
- *  or until it is closed again. */
-async function askToQuit({ recording }) {
-  const yes = await confirm(recording ? {
+ *  clip, a take is being recorded, or a check is going on or its results are in
+ *  no file (*at*). It stays open until this is answered, or until it is closed
+ *  again. */
+async function askToQuit({ recording, would_lose: loses = true, check: at }) {
+  const clip = recording ? {
     title: t("Quit while recording?"), submit: t("Quit without the recording"), focusCancel: true,
     text: t("A recording is running. Close the window now and the whole of it is lost."),
   } : {
     title: t("Quit without saving?"), submit: t("Quit without saving"), focusCancel: true,
-    text: t("If you quit now, whatever is not saved in the open clip is lost: the edits since it was opened or last saved, or the whole take if it was recorded here and never saved."),
-  });
+    text: t("If you quit now, whatever is not saved in the open clip is lost: the edits since it was opened or last saved, with any that Revert to original took out, or the whole take if it was recorded here and never saved."),
+  };
+  const found = at && Object.keys(at).length ? check.atStake(at) : null;
+  const lost = found && (recording || loses ? `${found.text} ${clip.text}` : found.text);
+  // Chinese puts no space after a full stop
+  const yes = await confirm(!found ? clip : { ...found, focusCancel: true,
+                                              text: lost.replaceAll("。 ", "。") });
   if (yes) command("quit", [true]);
   else command("stay");
-}
-
-async function revert() {
-  if (await confirmRevert(state)) command("revert");
 }
 
 function edit(name) {
@@ -319,11 +389,16 @@ function edit(name) {
 // ------------------------------------------------------------------ menus
 
 const has = () => Boolean(state?.has_audio);
+const SETTINGS = { label: "Se&ttings…", keys: "Ctrl+,", run: openSettings };
+const QUIT = { label: "&Quit", keys: "Ctrl+Q", run: quit };
+const PAGES = [["check", "Check"], ["edit", "Edit one file"]].map(([name, label]) => (
+  { label, run: () => showPage(name), checked: () => page === name }));
 const MENUS = [
   { title: "&File", items: [
     { label: "&Open…", keys: "Ctrl+O", run: open },
     { label: "Open &folder…", run: openFolder },
     { label: "Open &manifest…", run: openManifest },
+    { label: "Sa&ve", keys: "Ctrl+S", run: save, enabled: has },
     { label: "Save &As…", keys: "Ctrl+Shift+S", run: saveAs, enabled: has },
     { label: "Save &selection as…", keys: "Ctrl+Shift+E", run: saveSelection,
       enabled: () => Boolean(state?.can_copy) },
@@ -332,12 +407,14 @@ const MENUS = [
     { label: "Export edits as &Python script…", run: exportScript,
       enabled: () => Boolean(state?.has_history) },
     "-",
-    { label: "&Quit", keys: "Ctrl+Q", run: quit },
+    SETTINGS,
+    "-",
+    QUIT,
   ] },
   { title: "&Edit", items: [
     { label: "&Undo", keys: "Ctrl+Z", run: () => command("undo"), enabled: () => Boolean(state?.can_undo) },
     { label: "R&edo", keys: "Ctrl+Y", run: () => command("redo"), enabled: () => Boolean(state?.can_redo) },
-    { label: "&Revert to original", run: revert, enabled: () => Boolean(state?.can_revert) },
+    { label: "&Revert to original", run: () => command("revert"), enabled: () => Boolean(state?.can_revert) },
     "-",
     { label: "Cu&t\tCtrl+X", run: edit("cut"), enabled: () => Boolean(state?.can_copy) },
     { label: "&Copy\tCtrl+C", run: edit("copy"), enabled: () => Boolean(state?.can_copy) },
@@ -348,7 +425,6 @@ const MENUS = [
     { label: "&Insert silence…", run: insertSilence, enabled: has },
     { label: "Splice cross&fade…", run: crossfadeDialog,
       text: (label) => `${label} (${(state?.crossfade_ms ?? 0).toString()} ms)` },
-    { label: "Se&ttings…", keys: "Ctrl+,", run: openSettings },
     "-",
     { label: "Select &All", keys: "Ctrl+A", run: () => command("select_all"), enabled: has },
     { label: "&Clear selection", keys: "Esc", run: () => command("clear_selection"), enabled: has },
@@ -366,12 +442,27 @@ const MENUS = [
     { label: "Zoom to &selection", keys: "Ctrl+E", run: zoomToSelection,
       enabled: () => Boolean(state?.selection) },
     { label: "Zoom &out to whole clip", keys: "Ctrl+F", run: () => view.full(), enabled: has },
+    "-",
+    ...PAGES,
   ] },
   { title: "&Help", items: [
     { label: "&User guide", keys: "F1", run: () => command("open_guide") },
     "-",
     { label: "&About", run: showAbout },
   ] },
+];
+const CHECK_MENUS = [
+  { title: "&File", items: [
+    { label: "Choose a folder…", keys: "Ctrl+O", run: () => check.chooseFolder() },
+    { label: "Save the results…", keys: "Ctrl+Shift+S", run: () => check.save(),
+      enabled: () => check.canSave },
+    "-",
+    SETTINGS,
+    "-",
+    QUIT,
+  ] },
+  { title: "&View", items: PAGES },
+  MENUS.at(-1),
 ];
 const menuBar = new MenuBar($("menubar"), MENUS);
 
@@ -400,24 +491,25 @@ function applyState(next) {
   applyOptions(next.options, {
     // the plots draw their own labels, in the size and font just set
     resized: () => {
-      for (const plot of [wave, spec, overview]) {
+      for (const plot of [wave, spec, overview, ...check.plots]) {
         plot.readColors?.();          // the axis and its figures may have a new colour
         plot.resize();
       }
     },
-    colormap: (name) => spec.loadColormap(name),
+    colormap: (name) => { spec.loadColormap(name); check.loadColormap(name); },
     cramped: (shown, chosen) => status(t(
       `Size ${Math.round(chosen * 100)}% needs a larger window; this one has room for ${Math.round(shown * 100)}%.`)),
   });
 
   $("file-chip").hidden = !next.has_audio;
+  $("file-unsaved").hidden = next.in_its_file;
   if (next.has_audio) {
     $("file-name").textContent = next.name;
     $("file-meta").textContent =
       `${(next.sr / 1000).toFixed(next.sr % 1000 ? 1 : 0)} kHz · ${next.duration.toFixed(2)} s`;
     $("file-chip").title = `${next.name}  ·  ${next.duration.toFixed(2)}s  ·  ${next.sr} Hz  ·  ` +
       `${next.samples} samples`;
-    document.title = `${next.name} — KudioStudio`;
+    document.title = `${next.in_its_file ? "" : "● "}${next.name} — KudioStudio`;
   } else {
     document.title = "KudioStudio";
   }
@@ -425,7 +517,11 @@ function applyState(next) {
   $("status-right").textContent = `KudioStudio ${v.kudiostudio} · kudio ${v.kudio}`;
   $("total").textContent = `/ ${clock(next.duration)}`;
 
+  if (arrival && arrival.opened !== next.opened) arrival = null;
+  renderArrival();
   $("save").disabled = !next.has_audio;
+  $("crop").disabled = !next.can_copy;
+  $("delete-selection").disabled = !next.can_copy;
   $("undo").disabled = !next.can_undo;
   $("revert").disabled = !next.can_revert;
   $("zoom-full").disabled = !next.has_audio;
@@ -476,8 +572,10 @@ function applyState(next) {
     }
     // the axis only ever grows, so nothing is drawn off the plot
     const held = sameClip ? wave.peak : 0;
-    overview.setAudio(next.version, next.duration)
-      .then((peak) => wave.setAudio(next.version, Math.max(peak, held)));
+    overview.setAudio(next.version, next.duration).then((peak) => {
+      // a long file's can come after that of the short one opened next
+      if (overview.version === next.version) wave.setAudio(next.version, Math.max(peak, held));
+    });
     spec.setAudio(next.version);
     // measured from audio that is no longer there; the new one is on its way
     loudness = null;
@@ -574,9 +672,17 @@ function renderAnalysis(s) {
   $("log-freq").disabled = a.mode !== "stft";
   $("n_mels").disabled = a.mode !== "mel";
   $("n_mfcc").disabled = a.mode !== "mfcc";
-  const call = live?.call || s.call;
+  showCall(live?.call || s.call);
+}
+
+/** The call behind the picture. A narrow plot has no room for it, so the button of the
+ *  view has it in its tip as well. */
+function showCall(call) {
   $("call-hint").textContent = call;
   $("call-hint").title = call;
+  for (const button of $("view-mode").querySelectorAll("button")) {
+    button.title = button.dataset.mode === state?.analysis.mode ? call : "";
+  }
 }
 
 function showSelection(sel, from) {
@@ -587,6 +693,7 @@ function showSelection(sel, from) {
   }
   const start = $("sel-start");
   const end = $("sel-end");
+  $("select-all").disabled = $("clear-selection").disabled = !state?.has_audio;
   if (document.activeElement !== start) start.value = sel ? sel[0].toFixed(3) : "";
   if (document.activeElement !== end) end.value = sel ? sel[1].toFixed(3) : "";
   $("sel-length").textContent = sel
@@ -647,6 +754,7 @@ function onMonitor(e) {
     live = { span: e.span || 3, call: "",
              clip: { version: state?.version, t0: view.t0, t1: view.t1 } };
     app.classList.add("live");
+    showPage("edit");               // it can begin a while after its button; Stop is over there
     for (const plot of plots) {
       plot.setMarkers([]);
       plot.setSelection(null);
@@ -660,8 +768,7 @@ function onMonitor(e) {
   }
   if (e.call) {
     live.call = e.call;
-    $("call-hint").textContent = e.call;
-    $("call-hint").title = e.call;
+    showCall(e.call);
   }
   if (e.span && e.span !== live.span) {
     live.span = e.span;
@@ -687,7 +794,9 @@ function showClipAgain(clip) {
   for (const plot of plots) plot.setMarkers(s.markers);
   showSelection(s.selection, null);
   setPlayhead(playhead);
-  overview.setAudio(s.version, s.duration).then((peak) => wave.setAudio(s.version, peak));
+  overview.setAudio(s.version, s.duration).then((peak) => {
+    if (overview.version === s.version) wave.setAudio(s.version, peak);
+  });
   spec.setAudio(s.version);
   levelsVersion = -1;              // the loudness curve came down with the take
   refreshLevels();
@@ -732,8 +841,9 @@ async function refreshLevels() {
     el.textContent = text ?? t("n/a");
     el.className = `mono ${cls}`;
   };
+  $("lv-mixed").textContent = measured.mixed;
   put("lv-peak", measured.peak_dbfs === null ? t("silence") : level(measured.peak_dbfs, "dBFS"),
-      measured.clipped ? "warn" : "ok");
+      measured.clipped ? "warn" : measured.mixed ? "" : "ok");
   put("lv-true-peak", measured.true_peak_db === null ? t("silence") : level(measured.true_peak_db, "dBTP"),
       measured.true_peak_over ? "warn" : "");
   put("lv-loudness", measured.lufs === null ? null : `${measured.lufs.toFixed(1)} LUFS`);
@@ -743,8 +853,10 @@ async function refreshLevels() {
   const problems = $("lv-problems");
   problems.replaceChildren();
   problems.classList.toggle("clean", measured.problems.length === 0);
-  for (const text of measured.problems.length ? measured.problems
-                                               : [t("nothing wrong with the recording itself")]) {
+  const clean = measured.mixed
+    ? t("nothing found in the mix; Check looks at each channel")
+    : t("nothing wrong with the recording itself");
+  for (const text of measured.problems.length ? measured.problems : [clean]) {
     const li = document.createElement("li");
     li.textContent = text;
     problems.append(li);
@@ -761,6 +873,7 @@ function clearLevels() {
     $(id).textContent = "—";
     $(id).className = "mono";
   }
+  $("lv-mixed").textContent = "";
   $("lv-problems").replaceChildren();
   $("lv-problems").classList.remove("clean");
 }
@@ -783,9 +896,14 @@ function applyLoudness() {
 
 // ----------------------------------------------------------------- chrome
 
+let spoken = null;            // what the status bar was given to say; null until the page is up
+
+/** Say *text* in the status bar. With "" there is nothing to say: that is "Ready.", or
+ *  nothing at all while a job runs, which has its own words at the other end. */
 function status(text, warn = false) {
-  $("status").textContent = text;
-  $("status").style.color = warn ? "var(--warn)" : "";
+  spoken = text;
+  $("status").textContent = text || (busy.size ? "" : t("Ready."));
+  $("status").classList.toggle("warn", warn);
 }
 
 function onJob(event) {
@@ -794,6 +912,7 @@ function onJob(event) {
   const labels = [...busy.values()].filter(Boolean).map((l) => t(l));
   $("status-busy").textContent = labels.join(" · ");
   $("status-dot").classList.toggle("busy", busy.size > 0);
+  if (spoken === "") status("");
 }
 
 function applyTips() {
@@ -811,20 +930,26 @@ function bindSidebar() {
   const list = $("file-list");
   new ResizeObserver(() => fitNames(list)).observe(list);
   resizable(app, $("side-handle"), $("side-guide"), {
-    bounds: () => state?.sidebar ?? { default: 248, min: 200, max: 640 },
+    bounds: () => state?.sidebar ?? { default: 232, min: 200, max: 640 },
     // the tools column and the least the plots are drawn in
-    room: 420 + 360,
+    room: 372 + 360,
     done: (width) => command("set_sidebar_width", [width]),
   });
 }
 
 function bind() {
+  $("page-edit").addEventListener("click", () => showPage("edit"));
+  for (const id of ["page-check", "back-to-check", "empty-check"]) {
+    $(id).addEventListener("click", () => showPage("check"));
+  }
   $("open").addEventListener("click", open);
   $("save").addEventListener("click", saveAs);
   $("add-files").addEventListener("click", open);
   $("empty-open").addEventListener("click", open);
   $("undo").addEventListener("click", () => command("undo"));
-  $("revert").addEventListener("click", revert);
+  $("revert").addEventListener("click", () => command("revert"));
+  $("crop").addEventListener("click", edit("crop"));
+  $("delete-selection").addEventListener("click", edit("delete"));
   $("zoom-full").addEventListener("click", () => view.full());
   $("zoom-selection").addEventListener("click", zoomToSelection);
   $("play").addEventListener("click", togglePlay);
@@ -859,10 +984,17 @@ function bind() {
   }
 
   document.addEventListener("keydown", keyDown);
+  document.addEventListener("pointerdown", () => { tabbed = false; }, true);
 
   // files dropped on the window come back from it with their paths, as a
   // "dropped" event; a plain browser tells nobody where they are
-  document.addEventListener("dragover", (e) => { e.preventDefault(); app.classList.add("dragging"); });
+  document.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    // or the page behind the box would be another one when it is answered
+    const boxed = Boolean(document.querySelector(".prompt-backdrop"));
+    if (boxed && e.dataTransfer.types.includes("Files")) e.dataTransfer.dropEffect = "none";
+    app.classList.toggle("dragging", !boxed);
+  });
   document.addEventListener("dragleave", (e) => {
     if (!e.relatedTarget) app.classList.remove("dragging");
   });
@@ -870,27 +1002,39 @@ function bind() {
     e.preventDefault();
     app.classList.remove("dragging");
     if (!window.pywebview && e.dataTransfer?.files?.length) {
-      status(t("Dropping files needs the KudioStudio window; use Open here."));
+      status(t(page === "edit" ? "Dropping files needs the KudioStudio window; use Open here."
+        : "Dropping files needs the KudioStudio window; choose the recordings with the button here."));
     }
   });
 }
 
 function keyDown(e) {
+  if (e.key === "Tab") tabbed = true;
   if (document.querySelector(".prompt-backdrop")) return;     // a box is open
-  // a check box or the gain slider keeps focus after a click; Space should
-  // still play then, so only fields that take text keep their keys
-  const typing = e.target.matches?.("input[type=text], input[type=number], select, textarea");
-  if (typing && e.key !== "Escape") return;
+  // a check box keeps focus after a click, and Space should still play then; one that Tab
+  // has come to has no other key. :focus-visible cannot tell the two apart: the key press
+  // alone turns it on after a click
+  if (e.key === " " && tabbed && e.target.type === "checkbox") return;
+  if (page === "check") { check.keyDown(e); return; }
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   const handled = () => e.preventDefault();
+  // no field has a use for it, and nothing would say that the clip was not saved
+  if (ctrl && key === "s") {
+    handled();
+    if (!e.repeat) (e.shiftKey ? saveAs : save)();
+    return;
+  }
+  // the gain slider keeps focus after a click as well, so only fields that take text keep
+  // their keys
+  const typing = e.target.matches?.("input[type=text], input[type=number], select, textarea");
+  if (typing && e.key !== "Escape") return;
   if (e.repeat && (e.key === " " || ctrl)) { handled(); return; }
   if (e.key === " " && !ctrl) { handled(); togglePlay(); }
   else if (e.key === "Home") { handled(); seekHome(); }
   else if (e.key === "F1") { handled(); command("open_guide"); }
   else if (e.key === "Escape") { handled(); if (!typing) command("clear_selection"); else e.target.blur(); }
   else if (e.key === "Delete" && !ctrl) { handled(); edit("delete")(); }
-  else if (ctrl && e.shiftKey && key === "s") { handled(); saveAs(); }
   else if (ctrl && e.shiftKey && key === "e") { handled(); saveSelection(); }
   else if (ctrl && key === "o") { handled(); open(); }
   else if (ctrl && key === "q") { handled(); quit(); }
@@ -911,7 +1055,7 @@ function keyDown(e) {
   // the interface size, as a browser's own Ctrl+ and Ctrl- would have it
   else if (ctrl && (e.key === "=" || e.key === "+")) { handled(); stepZoom(1); }
   else if (ctrl && e.key === "-") { handled(); stepZoom(-1); }
-  else if (ctrl && e.key === "0") { handled(); command("options.set", ["zoom", 1]); }
+  else if (ctrl && e.key === "0") { handled(); stepZoom(0); }
   else if (!ctrl && (e.key === "+" || e.key === "=")) { handled(); view.zoomAt(playhead, 0.5); }
   else if (!ctrl && e.key === "-") { handled(); view.zoomAt(playhead, 2); }
   else if (e.key === "ArrowDown" && !ctrl) { handled(); stepFile(1); }
@@ -920,9 +1064,10 @@ function keyDown(e) {
   else if (e.key === "ArrowRight") { handled(); view.pan(view.span * 0.15); }
 }
 
+/** A size up, a size down, or with 0 back to 100%. */
 async function stepZoom(step) {
   const { zooms, values } = await call("options.describe");
-  const zoom = nextZoom(zooms, values.zoom, step);
+  const zoom = step ? nextZoom(zooms, values.zoom, step) : 1;
   if (zoom !== values.zoom) await command("options.set", ["zoom", zoom]);
 }
 
@@ -930,8 +1075,11 @@ async function applyLanguage(table) {
   loadTable(table.messages);
   document.documentElement.lang = table.language.replace("_", "-");
   translatePage();
+  const line = put("To check a whole folder of recordings, go to {}.", "\n").split("\n");
+  [$("to-check-before").textContent, $("to-check-after").textContent] = line;
   applyTips();
   menuBar.render();
+  if (spoken === "") status("");
   // the lists and readouts are built in code; build them again in the new
   // language (same version, so nothing is fetched)
   if (state) {
@@ -940,6 +1088,7 @@ async function applyLanguage(table) {
     refreshLevels();
   }
   await panels.translate();
+  await check.translate();
 }
 
 async function boot() {
@@ -958,27 +1107,33 @@ async function boot() {
   let heard = 0;
   listen((event) => {
     if (event.type === "state") applyState(event.state);
-    else if (event.type === "message") { heard += 1; status(event.text); }
+    else if (event.type === "message") { heard += 1; status(event.text, event.warn); }
     else if (event.type === "playback") onPlayback(event);
     else if (event.type === "job") { onJob(event); panels.event(event); }
     else if (event.type === "overlay") spec.setOverlay(event.curve);
     else if (event.type === "monitor") onMonitor(event);
-    else if (event.type === "tool") panels.select(event.id);
+    else if (event.type === "tool") {
+      if (!(event.id in panels.pages)) showPage("edit");
+      panels.select(event.id);
+    }
     else if (event.type === "dropped") openDropped(event);
     else if (event.type === "closing") askToQuit(event);
-    else panels.event(event);
+    else { panels.event(event); check.event(event); }
   }, (connected) => $("status-dot").classList.toggle("offline", !connected));
   applyState(await call("state"));
+  const first = await call("first_page");
+  showPage(first.page);
   spec.setOverlay(await call("overlay"));
   for (const owner of state.busy) onJob({ owner, busy: true, label: "" });
   await panels.load();
-  status(t("Ready."));
+  if (first.tool) await panels.select(first.tool);
+  status("");
   // what the window said before this page was there to hear it -- a file
   // named on the command line that would not open, say. A line that
   // arrives while the question is out is newer than the answer to it
   const before = heard;
-  const { left_out: leftOut, said } = await call("about");
-  if (said && heard === before) status(said);
+  const { left_out: leftOut, said, said_warn: warns } = await call("about");
+  if (said && heard === before) status(said, warns);
   if (leftOut.length) status(leftOut.join("; "), true);
 }
 

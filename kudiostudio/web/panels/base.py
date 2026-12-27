@@ -85,6 +85,11 @@ class WebPanel:
     def cancel_preview(self) -> None:
         """Something else took over playback; drop any preview state."""
 
+    def stop_job(self) -> bool:
+        """The window is to close, and waits for this panel's job. One that can be stopped
+        half-way is told to here, and True says so."""
+        return False
+
     def shutdown(self) -> None:
         """The window is closing; let go of devices."""
 

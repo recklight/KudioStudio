@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """The window's tool panels, in rail order.
 
-Inspect comes first and is drawn by the page itself from the window's own
-commands. The rest follow `ORDER`: Compare beside Enhance, Manifest after
-Synthesize, Pitch with Metrics, and Claude, which reads what the others
-measured, last.
+They stand in the order the work goes: look at a recording, measure it, change
+it, and compare what came of it, then the ones that make recordings or go
+through many. Claude, which reads what the others measured, is last. Inspect is
+drawn by the page itself from the window's own commands.
 """
 from __future__ import annotations
 
@@ -29,8 +29,8 @@ PANEL_CLASSES: Tuple[type, ...] = (EffectsPanel, EnhancePanel, ComparePanel, Rec
                                    BatchPanel, SurveyPanel, ClaudePanel)
 
 #: the rail's order, by id
-ORDER = ("inspect", "effects", "enhance", "compare", "record", "synthesize",
-         "manifest", "pitch", "metrics", "batch", "survey", "claude")
+ORDER = ("inspect", "metrics", "pitch", "effects", "enhance", "compare",
+         "record", "synthesize", "manifest", "batch", "claude")
 
 
 def module_url(panel: WebPanel) -> str:
@@ -43,7 +43,9 @@ def module_url(panel: WebPanel) -> str:
 
 def rail(panels: List[WebPanel]) -> List[dict]:
     """The rail's entries: Inspect, then every tool in `ORDER`, then any
-    other panel (a plugin's) after a rule."""
+    other panel (a plugin's) after a rule. The checks have no page module: they
+    have a page of the window to themselves."""
+    panels = [p for p in panels if p.script]
     have = {p.id: p for p in panels}
     entries = [{"id": "inspect", "title": "Inspect", "icon": "inspect", "script": "",
                 "url": ""}]

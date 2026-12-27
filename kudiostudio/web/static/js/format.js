@@ -8,6 +8,21 @@ export function clock(seconds) {
   return `${minutes}:${rest.toFixed(3).padStart(6, "0")}`;
 }
 
+/** The part of *path* after the last slash. */
+export const baseName = (path) => path.split(/[\\/]/).pop();
+
+/** A place in a recording: "0:12", "1:03.2", and "1:02:05" from an hour on. The
+ *  sentences about a recording have theirs from `stamp` in tools/checks.py, which goes
+ *  by the same rule. */
+export function stamp(seconds) {
+  const tenths = Math.floor(10 * Math.max(0, Number(seconds) || 0) + 0.5);
+  const whole = Math.floor(tenths / 10);
+  const minutes = Math.floor(whole / 60);
+  const two = (n) => String(n).padStart(2, "0");
+  const text = minutes >= 60 ? `${Math.floor(minutes / 60)}:${two(minutes % 60)}` : `${minutes}`;
+  return `${text}:${two(whole % 60)}${tenths % 10 ? `.${tenths % 10}` : ""}`;
+}
+
 /** A step of 1, 2 or 5 times a power of ten giving about *target* steps
  *  over *span*. */
 export function niceStep(span, target) {

@@ -21,6 +21,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -29,6 +30,7 @@ import kudio
 from kudiostudio import i18n
 from kudiostudio.measure import TRUE_PEAK_WARN_DBTP, measure
 from kudiostudio.session import AudioSession, Marker
+from kudiostudio.tools import metrics
 from kudiostudio.tools import record as record_tools
 from kudiostudio.web import player as player_module
 from kudiostudio.web import studio as studio_module
@@ -196,7 +198,8 @@ class Element {
     this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn);
   }
   dispatch(type, extra = {}) {
-    const event = { type, target: this, preventDefault() {}, stopPropagation() {}, ...extra };
+    const event = { type, target: this, currentTarget: this, preventDefault() {},
+                    stopPropagation() {}, ...extra };
     for (const fn of this.listeners[type] || []) fn(event);
   }
   *within() { for (const child of this.children) { yield child; yield* child.within(); } }
@@ -224,11 +227,13 @@ class Element {
   getBoundingClientRect() {
     return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight };
   }
+  setAttribute() {}
   setPointerCapture() {}
   contains() { return false; }
   matches() { return false; }
   focus() { document.activeElement = this; }
   blur() {}
+  pause() {}
   toDataURL() { return "data:image/png;base64,"; }
 }
 
@@ -269,7 +274,7 @@ for (const mode of ["stft", "mel", "mfcc"]) {
 document.getElementById("show-loudness").disabled = true;
 
 const asked = [];       // the commands the page sent, as it sent them
-const answered = [];    // the same, once the answer was back
+const answered = [];    // the same, once the page has read the answer and gone on from it
 const fetched = [];     // plot data ("peaks", "image"), once it was back
 const send = globalThis.fetch;
 globalThis.fetch = async (url, options = {}) => {
@@ -277,7 +282,13 @@ globalThis.fetch = async (url, options = {}) => {
   const command = path.startsWith("/api/") ? path.slice(5) : "";
   if (command) asked.push(command);
   const response = await send(new URL(path, base), options);
-  if (command) answered.push(command);
+  if (command) {
+    // the headers come before the rest, and the page has nothing until it has all of it
+    const read = response.json.bind(response);
+    response.json = async () => {
+      try { return await read(); } finally { setTimeout(() => answered.push(command)); }
+    };
+  }
   if (path.startsWith("/data/")) fetched.push(path.slice(6).split("?")[0]);
   return response;
 };
@@ -417,7 +428,9 @@ class Page:
 
 
 @pytest.fixture
-def page(studio, tmp_path):
+def page(studio, tmp_path, monkeypatch):
+    # the checks have a page to themselves, and the tests of test_check_page.py
+    monkeypatch.setitem(studio.commands, "first_page", lambda: {"page": "edit", "tool": ""})
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
@@ -540,6 +553,35 @@ def test_vad_on_silence_says_so(opened):
     assert "no speech" in _said(drain())[-1]
 
 
+def test_there_is_nothing_to_mark_until_a_file_is_open(page, studio, tone):
+    off = """return ["marker-add", "marker-mark", "marker-vad", "marker-events", "marker-import"]
+                    .filter((id) => $(id).disabled);"""
+    page.catch_up(studio)
+    assert page.run(off) == ["marker-add", "marker-mark", "marker-vad", "marker-events",
+                             "marker-import"]
+    studio.call("load", [str(tone)])
+    page.catch_up(studio)
+    assert page.run(off) == ["marker-mark"]                   # nothing is selected yet
+
+
+def test_there_is_nothing_to_select_until_a_file_is_open(page, studio, tone):
+    off = """return ["select-all", "clear-selection"].map((id) => $(id).disabled);"""
+    page.catch_up(studio)
+    assert page.run(off) == [True, True]
+    studio.call("load", [str(tone)])
+    page.catch_up(studio)
+    assert page.run(off) == [False, False]
+
+
+def test_the_plugins_are_the_only_ones_behind_a_line(studio, monkeypatch, request):
+    built_in = studio.commands["rail"]()
+    extra = [{"id": name, "title": name, "icon": "batch", "extra": True} for name in ("one", "two")]
+    monkeypatch.setitem(studio.commands, "rail", lambda: built_in + extra)
+    page = request.getfixturevalue("page")                    # it asks for them as it opens
+    row = page.run("""return [...$("rail").children].map((e) => e.dataset.tool ?? "line");""")
+    assert row == [*(entry["id"] for entry in built_in), "line", "one", "two"]
+
+
 def test_buttons_track_what_is_possible(page, opened):
     assert page.run("""
         await until(() => $("app").dataset.state === "ready");
@@ -641,11 +683,13 @@ def test_opening_a_second_file_drops_the_first_ones_markers(tone, recording):
 def test_a_broken_sidecar_says_so_rather_than_failing_silently(tone):
     AudioSession.sidecar_path(tone).write_text("{not json", encoding="utf-8")
     s = AudioSession()
-    messages = []
-    s.message.connect(messages.append)
+    said = []
+    s.message.connect(lambda *line: said.append(line))
     s.load_file(tone)
     assert s.has_audio is True                     # the audio still loads
-    assert any("could not be read" in m for m in messages)
+    # in the one line, and as a warning: a line of its own was gone at once
+    assert said == [(f"Loaded tone.wav — {s.duration:.2f}s @ {s.sr} Hz · without its markers: "
+                     f"tone.wav.labels.json cannot be read", True)]
 
 
 def test_exporting_an_audacity_label_track(session, tmp_path):
@@ -1171,6 +1215,9 @@ def test_the_caption_shows_the_live_call(page, studio):
         return $("call-hint").textContent;""")
     assert "SpectrogramStream" in live
     assert "push(chunk)" in live
+    # a narrow plot leaves the call out, and the button of the view on show has it
+    tips = """return $("view-mode").querySelectorAll("button").map((b) => b.title);"""
+    assert page.run(tips) == [live, "", ""]
 
     with studio.lock:
         studio.monitor.stop()
@@ -1178,6 +1225,7 @@ def test_the_caption_shows_the_live_call(page, studio):
         await until(() => !$("app").classList.contains("live"));
         return $("call-hint").textContent;""")
     assert after and "SpectrogramStream" not in after
+    assert page.run(tips) == [after, "", ""]
 
 
 def test_a_state_mid_take_leaves_the_live_caption_alone(page, studio):
@@ -1274,6 +1322,41 @@ def test_a_take_the_length_of_the_window_is_not_the_same_clip(page, studio):
     assert peak == pytest.approx(float(np.max(np.abs(studio.session.y))), rel=1e-3)
     image, _ = studio.image()
     assert image.levels != MONITOR_LEVELS
+
+
+@pytest.mark.parametrize("asked_for", ["as it is opened", "after a take that landed nothing"])
+def test_the_peak_of_the_file_before_can_come_last(page, studio, tmp_path, asked_for):
+    """A long file's takes a while to find, and a short one can be open and drawn by then."""
+    first = _wave(tmp_path / "first.wav", 0.1 * noise(SR))
+    then = _wave(tmp_path / "then.wav", 0.5 * noise(SR // 2, seed=1))
+    drawn = "await until(() => plots.wave.version === version && plots.wave.chunk);"
+    hold = """
+        const real = globalThis.fetch;
+        globalThis.fetch = async (url, options) => {
+          const response = await real(url, options);
+          if (!globalThis.release && String(url).includes(`columns=${$("overview").clientWidth}`)) {
+            await new Promise((done) => { globalThis.release = done; });
+          }
+          return response;
+        };"""
+    if asked_for == "as it is opened":
+        page.run(hold)
+        studio.call("open_files", [[first]])
+    else:
+        studio.call("open_files", [[first]])
+        page.run(drawn, version=studio.version)
+        page.run(hold)
+        with studio.lock:
+            studio.monitor.start(SR)
+            studio.monitor.stop()
+    page.run("await until(() => globalThis.release);")
+    studio.call("open_files", [[then]])
+    page.run(drawn, version=studio.version)
+    page.run("release(); await new Promise((done) => setTimeout(done, 200));")
+    version, there, peak = page.run(
+        "return [plots.wave.version, Boolean(plots.wave.chunk), plots.wave.peak];")
+    assert version == studio.version and there
+    assert peak == pytest.approx(float(np.max(np.abs(studio.session.y))), rel=1e-3)
 
 
 @pytest.mark.parametrize("ending", ["nothing captured", "take lost"])
@@ -1567,6 +1650,19 @@ def test_a_drop_asks_before_an_edit_is_lost(page, studio, tone, tmp_path):
     assert studio.session.name == "other.wav"
 
 
+def test_a_drop_right_after_a_revert_asks_too(page, studio, tone, tmp_path):
+    """Undo has the edits only until another file is open."""
+    studio.call("open_files", [[str(tone)]])
+    studio.session.set_audio(studio.session.y * 0.5, SR, undo_label="gain",
+                             keep_original=True)
+    studio.call("revert")
+    page.catch_up(studio)
+    assert page.run("""return $("file-unsaved").hidden;""")
+    studio.events.publish("dropped", paths=[_wave(tmp_path / "other.wav", noise(SR))], unplaced=[])
+    assert page.run(AFTER_DROP) == [1, 0]
+    assert page.run("press();" + AFTER_DROP) == [0, 0] and studio.session.name == "tone.wav"
+
+
 #: Revert to original, by its button and from the Edit menu
 REVERT = {
     "button": '$("revert").dispatch("click");',
@@ -1578,49 +1674,49 @@ REVERT = {
     """,
 }
 
-#: wait for the page to have had a moment: the question that is up, and how
-#: many times it has asked for the revert
+#: wait for the revert to be done: the question that is up, if any, and how many
+#: times the page has asked for it
 AFTER_REVERT = """
-    await new Promise((done) => setTimeout(done, 100));
+    await until(() => answered.includes("revert"));
     return [document.body.children[0]?.children[0].children[0].textContent ?? "",
             asked.filter((n) => n === "revert").length];
 """
 
 
 @pytest.mark.parametrize("way", REVERT)
-def test_revert_asks_before_an_edit_is_lost(page, studio, tone, way):
-    """It sits beside Undo with only an icon, and Undo cannot bring back what
-    it drops."""
+def test_revert_asks_nothing_and_undo_brings_the_edit_back(page, studio, tone, way):
+    """It sits beside Undo with only an icon, so it is pressed by mistake."""
     studio.call("open_files", [[str(tone)]])
     opened = studio.session.y.copy()
     studio.session.set_audio(opened * 0.5, SR, undo_label="gain", keep_original=True)
+    edited = studio.session.y.copy()
     page.catch_up(studio)
-    assert page.run(REVERT[way] + AFTER_REVERT) == ["Revert to original?", 0]
-    assert page.run("press();" + AFTER_REVERT) == ["", 0]       # Cancel has the focus
-    assert studio.session.has_unsaved_audio() and studio.session.can_undo()
-
-    assert page.run(REVERT[way] + AFTER_REVERT) == ["Revert to original?", 0]
-    page.run("""
-        await agree();
-        await until(() => answered.includes("revert"));
-    """)
-    assert np.array_equal(studio.session.y, opened) and not studio.session.can_undo()
+    assert page.run(REVERT[way] + AFTER_REVERT) == ["", 1]
+    assert np.array_equal(studio.session.y, opened)
+    page.catch_up(studio)
+    page.run("""$("undo").dispatch("click"); await until(() => answered.includes("undo"));""")
+    assert np.array_equal(studio.session.y, edited) and studio.session.has_unsaved_audio()
 
 
-def test_the_second_half_of_a_double_click_is_no_yes(page, studio, tone):
-    """In a small window the question can open with its Revert under the mouse that
+def test_the_second_half_of_a_double_click_is_no_yes(page, studio, tone, tmp_path):
+    """In a small window a question can open with its button under the mouse that
     pressed the panel's. Cancel is taken at any time."""
+    other = _wave(tmp_path / "other.wav", noise(SR))
     studio.call("open_files", [[str(tone)]])
     studio.session.set_audio(studio.session.y * 0.5, SR, undo_label="gain",
                              keep_original=True)
     page.catch_up(studio)
-    at_once = REVERT["button"] + "await until(() => document.body.children.length === 1);"
+
+    def asked(then):
+        studio.events.publish("dropped", paths=[other], unplaced=[])
+        return page.run("await until(() => document.body.children.length === 1);"
+                        + then + AFTER_DROP)
     submit = 'document.body.children[0].children[0].dispatch("submit");'
-    assert page.run(at_once + submit + AFTER_REVERT) == ["Revert to original?", 0]
-    assert page.run("press();" + AFTER_REVERT) == ["", 0]
-    assert page.run(at_once + "press();" + AFTER_REVERT) == ["", 0]
+    assert asked(submit) == [1, 0]
+    assert page.run("press();" + AFTER_DROP) == [0, 0]
+    assert asked("press();") == [0, 0]
     late = "await new Promise((done) => setTimeout(done, 600));"
-    assert page.run(at_once + late + submit + AFTER_REVERT) == ["", 1]
+    assert asked(late + submit) == [0, 1]
 
 
 @pytest.mark.parametrize("clip", ["edited and saved", "a take as it landed"])
@@ -1643,6 +1739,23 @@ def test_revert_with_no_unsaved_edit_asks_nothing(page, studio, tone, tmp_path, 
         studio.session.set_audio(noise(SR), SR, name="recording")
     page.catch_up(studio)
     assert page.run(REVERT["button"] + AFTER_REVERT) == ["", 1]
+
+
+def test_a_revert_after_save_as_is_not_in_the_file_of_that_name(page, studio, tone, tmp_path):
+    """The name at the top is the new file's, which has the edit; the audio is the original's."""
+    shown = """return [$("file-name").textContent, $("file-unsaved").hidden, document.title[0]];"""
+    there = tmp_path / "half.wav"
+    studio.commands["choose_path"] = lambda *_, **__: {"path": str(there)}
+    studio.call("open_files", [[str(tone)]])
+    studio.session.set_audio(studio.session.y * 0.5, SR, undo_label="gain", keep_original=True)
+    page.catch_up(studio)
+    page.run("""$("save").dispatch("click");
+                await until(() => $("file-name").textContent === "half.wav");""")
+    assert page.run(shown) == ["half.wav", True, "h"]
+    studio.call("revert")
+    page.catch_up(studio)
+    assert page.run(shown) == ["half.wav", False, "●"]
+    assert not studio.call("state")["would_lose"]           # each of the two is in a file
 
 
 @pytest.mark.parametrize("recording, title", [(False, "Quit without saving?"),
@@ -1670,6 +1783,167 @@ def test_the_question_on_closing_sends_its_answer(page, studio, recording, title
     assert studio.quit_anyway and closed.wait(5)
 
 
+def test_the_buttons_over_the_plots_keep_the_selection_or_delete_it(page, opened):
+    """The two of the menu, each for as long as there is a selection."""
+    page.catch_up(opened)
+    off = """return ["crop", "delete-selection"].map((id) => $(id).disabled);"""
+    assert page.run(off) == [True, True]
+    whole = opened.session.duration
+    for button, name, left in (("crop", "crop", 0.2), ("delete-selection", "delete", whole - 0.2)):
+        opened.call("set_selection", [0.2, 0.4])
+        page.catch_up(opened)
+        assert page.run(off) == [False, False]
+        page.run("""$(id).dispatch("click"); await until(() => answered.includes(name));""",
+                 id=button, name=name)
+        assert opened.session.duration == pytest.approx(left, abs=0.01)
+        opened.call("revert")
+
+
+def test_a_warning_on_the_status_bar_is_marked_until_the_next_line(page, studio, monkeypatch):
+    """The colour alone does not reach everybody; the style sheet puts a sign before it."""
+    def refused():
+        raise ValueError("no such luck")
+    monkeypatch.setitem(studio.commands, "undo", refused)
+    marked = """return $("status").names.has("warn");"""
+    page.run("""$("undo").dispatch("click");
+                await until(() => $("status").textContent.includes("no such luck"));""")
+    assert page.run(marked)
+    page.catch_up(studio)
+    assert not page.run(marked)
+
+
+@pytest.mark.parametrize("shift, name", [(False, "save"), (True, "suggest_name")])
+def test_ctrl_s_saves_from_inside_a_field(page, studio, tone, shift, name):
+    """A number box keeps the keys that type or move in it. This does neither, and with no
+    word about it the clip would pass for saved."""
+    studio.call("open_files", [[str(tone)]])
+    studio.commands["choose_path"] = lambda *_, **__: {"path": None}
+    page.catch_up(studio)
+    press = """
+        let kept = false;
+        const field = { matches: () => true };
+        for (const fn of onDocument.keydown) {
+          fn({ key, ctrlKey: true, shiftKey: shift, target: field, preventDefault() { kept = true; } });
+        }
+    """
+    assert page.run(press + "await until(() => answered.includes(name)); return kept;",
+                    key="s", shift=shift, name=name)
+    assert page.run(press + "return [kept, asked.includes('undo')];",
+                    key="z", shift=False) == [False, False]
+
+
+def test_ready_is_not_said_while_a_job_runs(page, studio):
+    """The other end of the bar says "Checking 100 files …" then, and the two would not
+    agree. A line that was said stays, whatever runs."""
+    def job(busy, label=""):
+        studio.events.publish("job", owner="survey", busy=busy, label=label)
+        return page.run("""await until(() => $("status-busy").textContent === label);
+                           return $("status").textContent;""", label=label)
+
+    assert job(True, "Checking 100 files …") == ""
+    assert job(False) == "Ready."
+    page.catch_up(studio)
+    assert [job(True, "Checking 100 files …"), job(False)] == ["checkpoint 1", "checkpoint 1"]
+
+
+def test_ready_is_said_in_the_language_that_was_chosen(page, studio, monkeypatch):
+    """Whoever has just installed the window goes to Settings for the language first,
+    before it has said anything else. A line the window said comes from the server."""
+    # the box asks for the key too, and this machine's is nobody's business here
+    monkeypatch.setitem(studio.commands, "claude.describe", lambda: {"status": {
+        "missing": "", "source": "none", "hint": "", "models": [], "recommended_name": ""}})
+    assert page.run("""
+        globalThis.Option = function (text, value) {
+          return Object.assign(document.createElement("option"), { textContent: text, value });
+        };
+        const file = $("menubar").children[0];
+        file.children[0].dispatch("mousedown");
+        file.children.at(-1).children.find((row) => row.textContent.startsWith("Settings"))
+          .dispatch("click");
+        const find = () => document.body.querySelectorAll("select").find((s) => s.value === "en");
+        await until(find);
+        const language = find();
+        language.value = "zh_TW";
+        language.dispatch("change");
+        await until(() => document.documentElement.lang === "zh-TW");
+        return $("status").textContent;""") == "就緒。"
+
+
+def _bursts(seed: int = 0) -> np.ndarray:
+    """Four seconds with nothing wrong in them: half a second of a tone with some noise,
+    and as long of next to nothing."""
+    t = np.arange(4 * SR) / SR
+    y = 0.3 * np.sin(2 * np.pi * 220 * t) + noise(4 * SR, seed) / 20
+    return (y * np.where(t % 1 < 0.5, 1, 0.001)).astype(np.float32)
+
+
+def _says_of_the_clip(page, studio, path):
+    """What the page says of a clip once it is opened: the status line, the note and the
+    findings in the Levels box, the colour of the peak, and the line of the Metrics panel."""
+    page.run('$("lv-problems").replaceChildren();')         # the clip before it
+    studio.call("open_files", [[path]])
+    seen = page.run("""
+        await until(() => $("status").textContent.includes(name)
+                          && $("lv-problems").children.length);
+        const peak = $("lv-peak").className.trim();
+        return [$("status").textContent, $("lv-mixed").textContent,
+                $("lv-problems").textContent, peak];""", name=Path(path).name)
+    return seen + studio.call("metrics.inspect")["inspect"]
+
+
+def test_a_stereo_file_clipped_on_one_side_is_not_called_clean(page, studio, tmp_path):
+    """The average of the channels is at -6 dBFS and has no flat top, so the window can
+    find nothing in it. The checks look at each channel, and they do."""
+    left = np.clip(8 * _bursts(), -1, 1)
+    path = _wave(tmp_path / "side.wav", np.stack([left, _bursts(1) / 50], axis=1))
+    assert any("clipped" in p for p in kudio.audio_report(left, SR).problems())
+    assert _says_of_the_clip(page, studio, path) == [
+        "Loaded side.wav — 4.00s @ 16000 Hz · 2 channels mixed into one",
+        "2 channels mixed into one", "nothing found in the mix; Check looks at each channel",
+        "mono",
+        "Nothing found once the channels were mixed into one. To look at each of them, use "
+        "Check. This does not say that it sounds good either — for that, try the DNSMOS "
+        "button below.", False]
+    studio.call("set_language", ["zh_TW"])
+    assert studio.call("levels")["mixed"] == "2 個聲道混成 1 個"
+    assert studio.call("metrics.describe")["inspect"][0].startswith(
+        "混成一個聲道後沒有找到問題，要逐聲道看，用「檢測」。")
+
+
+def test_a_mono_file_is_spoken_of_as_it_is(page, studio, tmp_path):
+    """Also after a clip of which there was more to say."""
+    stereo = _wave(tmp_path / "side.wav", np.stack([_bursts(), _bursts(1)], axis=1))
+    _says_of_the_clip(page, studio, stereo)
+    assert _says_of_the_clip(page, studio, _wave(tmp_path / "one.wav", _bursts())) == [
+        "Loaded one.wav — 4.00s @ 16000 Hz", "", "nothing wrong with the recording itself",
+        "mono ok", metrics.NOTHING_WRONG, False]
+
+
+def test_a_warning_said_before_the_page_opened_is_shown_as_one(studio, tmp_path):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    studio.say("bad.wav was not opened", warn=True)
+    about = studio.commands["about"]
+
+    def later():                              # "Ready." up long enough to be seen
+        time.sleep(0.3)
+        return about()
+    studio.commands.update(about=later, first_page=lambda: {"page": "edit", "tool": ""})
+    server = LocalServer(studio, 0)
+    server.start()
+    page = Page(node, server, tmp_path / "page.mjs")
+    try:
+        assert page.run("""
+            const plain = $("status").classList.contains("warn");
+            await until(() => $("status").textContent !== "Ready.");
+            return [plain, $("status").textContent, $("status").classList.contains("warn")];
+        """) == [False, "bad.wav was not opened", True]
+    finally:
+        page.close()
+        server.close()
+
+
 def test_only_a_browser_is_told_that_dropping_needs_the_window(page, studio):
     drop = """
         globalThis.pywebview = inWindow ? {} : undefined;
@@ -1680,6 +1954,9 @@ def test_only_a_browser_is_told_that_dropping_needs_the_window(page, studio):
     """
     assert page.run(drop, inWindow=False) == (
         "Dropping files needs the KudioStudio window; use Open here.")
+    page.run("""$("page-check").dispatch("click");""")        # there is no Open on that one
+    assert page.run(drop, inWindow=False) == (
+        "Dropping files needs the KudioStudio window; choose the recordings with the button here.")
     assert page.run(drop, inWindow=True) == ""
 
 
@@ -1702,7 +1979,7 @@ def test_a_line_said_while_the_page_opens_is_not_replaced_by_an_older_one(studio
         time.sleep(0.5)
         return answer
 
-    studio.commands["about"] = overtaken
+    studio.commands.update(about=overtaken, first_page=lambda: {"page": "edit", "tool": ""})
     server = LocalServer(studio, 0)
     server.start()
     page = Page(node, server, tmp_path / "page.mjs")

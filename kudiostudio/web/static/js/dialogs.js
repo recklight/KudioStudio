@@ -7,6 +7,10 @@
 import { call } from "./api.js";
 import { t } from "./i18n.js";
 
+// Windows' default time for a double click, in ms. What opens a box can be
+// clicked twice, and the second half then lands on the box or beside it
+const DOUBLE_CLICK_MS = 500;
+
 /** A box over the window, built by *build(form, done)*; resolves to what
  *  `done` is given, or null on Escape or a click outside. */
 export function modal(build) {
@@ -28,7 +32,12 @@ export function modal(build) {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(null); }
     };
     document.addEventListener("keydown", onKey, true);
-    backdrop.addEventListener("mousedown", (e) => { if (e.target === backdrop) done(null); });
+    const opened = performance.now();
+    backdrop.addEventListener("mousedown", (e) => {
+      if (e.target !== backdrop) return;
+      if (performance.now() - opened < DOUBLE_CLICK_MS) e.preventDefault();   // the focus stays
+      else done(null);
+    });
     build(form, done);
     document.body.append(backdrop);
     // without scrolling to it: a box taller than the window, as Settings
@@ -75,10 +84,6 @@ export function ask({ title, value = "", placeholder = "", submit = t("OK") }) {
   });
 }
 
-// how soon after such a question opens a yes is not taken, in ms: Windows'
-// default time for a double click, whose second half can land on that button
-const DOUBLE_CLICK_MS = 500;
-
 /** A question; resolves to true when it is answered with *submit*. With
  *  *focusCancel* Enter answers Cancel and the second half of a double click
  *  answers nothing, for a question whose yes cannot be taken back, such as
@@ -107,27 +112,23 @@ export async function confirm({ title, text = "", submit = t("OK"), focusCancel 
 let askBeforeReplacing = true;
 
 /** Settings' "Ask before unsaved audio is replaced"; off, confirmReplace
- *  and confirmRevert answer yes without asking. */
+ *  answers yes without asking. */
 export function setAskBeforeReplacing(on) {
   askBeforeReplacing = Boolean(on);
 }
 
 /** Before something replaces the open clip while no file holds all of it
- *  (the window's state says `unsaved`); *title* and *submit* name what is
- *  about to happen. Resolves to true to go on; Enter answers Cancel. */
-export function confirmReplace({ title, submit }) {
+ *  (the window's state says `would_lose`); *title* and *submit* name what is
+ *  about to happen, and *text* what is lost when it is not the clip. Resolves
+ *  to true to go on; Enter answers Cancel. */
+export function confirmReplace({ title, submit, text }) {
   if (!askBeforeReplacing) return Promise.resolve(true);
-  return confirm({ title, submit, focusCancel: true, text: t("It replaces the open clip, and whatever is not saved in it is lost: the edits since it was opened or last saved, or the whole take if it was recorded here and never saved.") });
+  return confirm({ title, submit, focusCancel: true, text: text ?? t("It replaces the open clip, and whatever is not saved in it is lost: the edits since it was opened or last saved, with any that Revert to original took out, or the whole take if it was recorded here and never saved.") });
 }
 
-/** Before Revert to original, which clears the undo list as well; *state* is
- *  the window's. Asks only when an edit is in no file: a take without edits is
- *  unsaved too, but it is what Revert goes back to. */
-export function confirmRevert(state) {
-  if (!askBeforeReplacing || !state?.unsaved || !state.has_history) return Promise.resolve(true);
-  return confirm({ title: t("Revert to original?"), submit: t("Revert"), focusCancel: true,
-                   text: t("Every edit is dropped, the unsaved ones too, and the markers are cleared. Undo cannot bring them back.") });
-}
+/** Plugins ask this before Revert to original. Undo brings everything back that it takes
+ *  away, so there is nothing to ask. */
+export function confirmRevert() { return Promise.resolve(true); }
 
 /** A number within bounds; resolves to it, or null. */
 export function askNumber({ title, label = "", value = 0, min = 0, max = 1e9,
@@ -182,7 +183,7 @@ export function about(info, plugins = []) {
     form.innerHTML = `<img src="/assets/logo.png" alt=""><h3></h3><p class="lead"></p>` +
       `<p class="mono versions"></p><ul class="plugins"></ul>`;
     form.querySelector("h3").textContent = `KudioStudio ${info.kudiostudio}`;
-    form.querySelector(".lead").textContent = t("A desktop workbench for the kudio audio toolkit.");
+    form.querySelector(".lead").textContent = t("Checks a folder of recordings: which ones have a problem, and at what second.");
     form.querySelector(".versions").textContent = `kudio ${info.kudio} · MIT`;
     const list = form.querySelector(".plugins");
     for (const p of plugins) {

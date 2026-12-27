@@ -24,12 +24,13 @@ import soundfile as sf
 
 import kudio
 from kudiostudio import i18n
+from kudiostudio.session import AudioSession
 from kudiostudio.tools import enhance
 from kudiostudio.web import app as web_app
 from kudiostudio.web.monitor import MONITOR_SECONDS
 from kudiostudio.web.player import Playback
 from kudiostudio.web.server import STATIC, LocalServer
-from kudiostudio.web.studio import Prefs, Studio
+from kudiostudio.web.studio import AUDIO_TYPES, Prefs, Studio
 
 
 @pytest.fixture(autouse=True)
@@ -96,8 +97,8 @@ def _edit(studio):
 
 def test_the_rail_has_every_panel(studio):
     titles = [e["title"] for e in studio.call("rail")]
-    assert titles == ["Inspect", "Effects", "Enhance", "Compare", "Record", "Synthesize",
-                      "Manifest", "Pitch", "Metrics", "Batch", "Survey", "Claude"]
+    assert titles == ["Inspect", "Metrics", "Pitch", "Effects", "Enhance", "Compare", "Record",
+                      "Synthesize", "Manifest", "Batch", "Claude"]
 
 
 def test_the_window_carries_the_application_icon(studio):
@@ -179,7 +180,63 @@ def test_a_bad_file_is_reported_instead_of_raised(studio, tmp_path):
     drain = _listen(studio)
     assert studio.call("load", [str(broken)])["has_audio"] is False
     assert studio.session.has_audio is False
-    assert _messages(drain())[-1].startswith("Could not open not-audio.wav — ")
+    (said,) = [e for e in drain() if e["type"] == "message"]
+    # why comes first, and no folder: the line is one line, and a long path takes all of it
+    assert re.fullmatch(r"Would not open: .*format not recognised\)\. · not-audio\.wav was not "
+                        r"opened", said["text"]) and said["warn"]
+    assert str(tmp_path) not in said["text"]
+
+
+@pytest.mark.parametrize("name, holds, why", [
+    ("empty.wav", b"", "There are no samples in the file."),
+    ("gone.wav", None, "Could not be read on this computer just now: ")])
+def test_what_is_wrong_with_a_file_that_does_not_open(studio, tmp_path, name, holds, why):
+    if holds is not None:
+        (tmp_path / name).write_bytes(holds)
+    drain = _listen(studio)
+    studio.call("load", [str(tmp_path / name)])
+    (said,) = _messages(drain())
+    assert said.startswith(why) and said.endswith(f" · {name} was not opened")
+
+
+def test_a_folder_whose_first_file_does_not_open_has_opened(studio, tmp_path, tone):
+    (tmp_path / "a.wav").write_text("this is not a wav file")
+    kudio.save_wave(tmp_path / "b.wav", np.zeros(800, np.float32), 8000)
+    drain = _listen(studio)
+    assert len(studio.call("open_files", [[str(tmp_path)]])["files"]) == 3
+    assert _messages(drain())[-1].endswith(
+        " · a.wav was not opened; others in the Files list: 2")
+
+
+def test_why_it_does_not_open_is_said_in_chinese(studio, tmp_path):
+    (tmp_path / "a.wav").write_text("this is not a wav file")
+    (tmp_path / "b.wav").write_text("nor is this")
+    studio.call("set_language", ["zh_TW"])
+    drain = _listen(studio)
+    studio.call("load", [str(tmp_path / "a.wav")])
+    studio.call("open_files", [[str(tmp_path)]])
+    studio.call("set_language", ["en"])
+    why = "打不開：這不是正常的 .wav 檔，認不出格式。 · 沒有開啟 a.wav"
+    assert _messages(drain())[:2] == [why, f"{why}，其他 1 個檔在檔案清單裡"]
+
+
+def test_an_edit_is_undone_by_its_name_in_chinese(opened):
+    opened.call("set_language", ["zh_TW"])
+    drain = _listen(opened)
+    opened.session.set_selection(0.2, 0.4)
+    for name in ("cut", "undo", "redo", "undo", "delete", "undo", "paste", "undo",
+                 "crop", "undo", "revert", "undo"):
+        if name in ("delete", "crop"):
+            opened.session.set_selection(0.2, 0.4)
+        if name == "revert":
+            opened.session.add_marker(0.1)
+        opened.call(name)
+    opened.call("insert_silence", [0.1])
+    opened.call("undo")
+    said = [text for text in _messages(drain()) if text.startswith(("復原：", "重做："))]
+    opened.call("set_language", ["en"])
+    assert said == ["復原：剪下", "重做：剪下", "復原：剪下", "復原：刪除", "復原：貼上",
+                    "復原：裁切", "復原：還原為原始音訊", "復原：插入靜音"]
 
 
 def test_selection_round_trips_between_the_page_and_the_session(opened):
@@ -402,6 +459,32 @@ def test_playback_running_out_goes_back_to_where_it_started(opened, played):
                            "position": pytest.approx(0.4)}
 
 
+def test_an_edit_that_stops_playback_says_so(opened):
+    """The page draws the playhead on a clock of its own, and would run it on."""
+    s = opened
+    drain = _listen(s)
+    _edit(s)
+    assert not [e for e in drain() if e["type"] == "playback"], "nothing was playing"
+
+    s.player._current = Playback(0.0, 1.0, time.monotonic())
+    _edit(s)
+    assert not s.player.playing
+    assert [e for e in drain() if e["type"] == "playback"] == [
+        {"type": "playback", "playing": False, "position": 0.0}]
+
+
+def test_the_end_of_what_played_does_not_stop_what_has_begun_since(opened, played):
+    """It is told from a thread of its own, and can come in after the next one."""
+    s = opened
+    s.call("set_transport", kwargs={"loop": True})
+    s.call("play_range", [0.2, 0.4])
+    s.player._current = Playback(0.2, 0.4, time.monotonic())
+    drain = _listen(s)
+
+    s._on_finished(1.0)
+    assert len(played) == 1 and not drain()
+
+
 def test_loop_repeats_the_same_range(opened, played):
     s = opened
     s.call("set_selection", [0.2, 0.4])
@@ -545,6 +628,49 @@ def _save_to(studio, kind, file_types):
     suggested = studio.call("suggest_name", [kind])
     return studio.call("choose_path", ["save"], {"suggested": suggested,
                                                  "file_types": file_types})["path"]
+
+
+#: what pywebview takes for a type of file: a word character is one in Chinese too
+FILE_TYPE = re.compile(r"[\w ]+\((\*(?:\.(?:\w+|\*))*(?:;\*\.\w+)*)\)")
+
+
+def test_the_types_in_a_dialog_are_in_the_language_of_the_window(opened):
+    """The name is translated, and the endings after it are not."""
+    package = STATIC.parents[1]
+    types = {m.group() for source in [*package.rglob("*.py"), *package.rglob("*.js")]
+             if "locales" not in source.parts
+             for m in FILE_TYPE.finditer(source.read_text(encoding="utf-8"))
+             if source.read_text(encoding="utf-8")[m.start() - 1] == '"'}
+    assert {"All files (*.*)", "SHA256 lists (*.sha256;*.txt)", *AUDIO_TYPES} <= types
+    offered = []
+
+    class Dialogs(SaveDialog):
+        def save_file(self, directory, filename, file_types):
+            offered.append(file_types)
+
+        def open_files(self, directory, file_types, multiple):
+            offered.append(file_types)
+    opened.dialogs = Dialogs(None)
+    types = sorted(types)
+    for language in ("en", "zh_TW"):
+        opened.call("set_language", [language])
+        try:
+            offered.clear()
+            opened.call("choose_path", ["save"], {"file_types": types})
+            opened.call("choose_path", ["open"], {"file_types": types})
+            opened.call("choose_path", ["open"])
+            opened.call("open_dialog")
+        finally:
+            opened.call("set_language", ["en"])
+        for given, shown in ((types, offered[0]), (types, offered[1]),
+                             (["All files (*.*)"], offered[2]), (AUDIO_TYPES, offered[3])):
+            assert len(given) == len(shown)
+            for a, b in zip(given, shown):
+                assert FILE_TYPE.fullmatch(a)[1] == FILE_TYPE.fullmatch(b)[1]
+                if language == "en":
+                    assert a == b
+                elif not a.startswith("Manifest"):
+                    assert re.search("[一-龥]", b), b
 
 
 def test_save_selection_writes_only_the_range(opened, tmp_path):
@@ -899,6 +1025,155 @@ def test_save_as_in_a_browser_asks_before_writing_over_a_file(opened, tone):
     assert tone.read_bytes() != before
 
 
+def test_save_writes_the_file_it_was_saved_in_and_no_recording(opened, tone, tmp_path):
+    """Ctrl+S. A recording is not written over by two keys, so the first time asks."""
+    before, there = tone.read_bytes(), tmp_path / "mine.wav"
+    drain = _listen(opened)
+    assert not opened.call("save").get("save_as")
+    assert _messages(drain()) == ["Nothing has changed since it was opened or last saved."]
+    _edit(opened)
+    assert opened.call("save")["save_as"] is True and tone.read_bytes() == before
+    opened.call("save_as", [str(there)])
+    _edit(opened)
+    state = opened.call("save")
+    assert not state["unsaved"] and not state.get("save_as")
+    assert len(kudio.file_load(there)[0]) == len(opened.session.y)
+    assert np.allclose(kudio.file_load(there)[0], opened.session.y, atol=1e-4)
+    # the recording holds what it was opened with, and the file that was saved in does not
+    opened.call("undo")
+    opened.call("undo")
+    opened.call("save")
+    assert np.allclose(kudio.file_load(there)[0], kudio.file_load(tone)[0], atol=1e-4)
+    # another file is a recording again, though it was written here
+    opened.call("load", [str(there)])
+    _edit(opened)
+    assert opened.call("save")["save_as"] is True
+    assert tone.read_bytes() == before
+
+
+def _beside(path):
+    """The markers in the file beside *path*, or None."""
+    there = AudioSession.sidecar_path(path)
+    return [(x.start, x.text) for x in kudio.load_labels(there)] if there.exists() else None
+
+
+NOTHING_NEW = "Nothing has changed since it was opened or last saved."
+
+
+def test_save_writes_markers_that_are_new_and_leaves_the_recording(opened, tone):
+    before, drain = tone.read_bytes(), _listen(opened)
+    opened.call("markers.add", [1 / 3])
+    for change, args, there in (("rename", [0, "knock"], [(0.333333, "knock")]),
+                                ("add", [0.5], [(0.333333, "knock"), (0.5, "")]),
+                                ("clear", [], [])):
+        opened.call(f"markers.{change}", args)
+        drain()
+        assert not opened.call("save").get("save_as")
+        assert _messages(drain()) == [f"Saved {len(there)} marker(s) to tone.wav.labels.json"]
+        assert _beside(tone) == there
+        opened.call("save")
+        assert _messages(drain()) == [NOTHING_NEW]
+    # and as they come back with the file
+    opened.call("markers.add", [1 / 3])
+    opened.call("save")
+    opened.call("load", [str(tone)])
+    drain()
+    opened.call("save")
+    assert _messages(drain()) == [NOTHING_NEW] and tone.read_bytes() == before
+
+
+def test_the_markers_are_saved_with_the_audio_they_are_on(opened, tone, tmp_path):
+    """With a second cut off the front, the times beside the last version are a second out."""
+    mine, drain = tmp_path / "mine.wav", _listen(opened)
+    opened.call("markers.add", [0.5])
+    opened.call("save_as", [str(mine)])
+    assert _messages(drain())[-1] == "Saved mine.wav · 1 marker(s) in mine.wav.labels.json"
+    assert _beside(mine) == [(0.5, "")] and _beside(tone) is None
+    opened.call("set_crossfade", [0])
+    opened.call("set_selection", [0.0, 0.25])
+    opened.call("delete")
+    opened.call("save")
+    assert _messages(drain())[-1] == "Saved mine.wav · 1 marker(s) in mine.wav.labels.json"
+    assert _beside(mine) == [(0.25, "")]
+    # none left, and the ones in the file go too; no file, and none is made
+    opened.call("markers.clear")
+    opened.call("save_as", [str(mine), True])
+    assert _beside(mine) == []
+    opened.call("save_as", [str(tmp_path / "plain.wav")])
+    assert _messages(drain())[-1] == "Saved plain.wav" and _beside(tmp_path / "plain.wav") is None
+
+
+def test_a_flac_note_and_the_markers_share_the_line(opened, tmp_path):
+    opened.call("options.set", ["bit_depth", "FLOAT"])
+    opened.call("markers.add", [0.5])
+    drain = _listen(opened)
+    opened.call("save_as", [str(tmp_path / "take.flac")])
+    assert _messages(drain())[-1] == (
+        "FLAC holds no floating point, so take.flac was written as 24-bit. · "
+        "1 marker(s) in take.flac.labels.json")
+    opened.call("set_language", ["zh_TW"])
+    assert _messages(drain()) == [
+        "FLAC 不能存浮點，所以 take.flac 寫成了 24 位元。 · 1 個標記存在 take.flac.labels.json"]
+    opened.call("save_as", [str(tmp_path / "take.wav")])
+    assert _messages(drain())[-1] == "已儲存 take.wav · 1 個標記存在 take.wav.labels.json"
+
+
+def test_a_file_that_opens_without_its_markers_says_so(opened, tone):
+    drain = _listen(opened)
+    AudioSession.sidecar_path(tone).write_text('[{"start": 1.0', encoding="utf-8")
+    opened.call("open_files", [[str(tone)]])
+    opened.call("set_language", ["zh_TW"])
+    assert [(e["text"], e.get("warn")) for e in drain() if e["type"] == "message"] == [
+        ("Loaded tone.wav — 1.00s @ 16000 Hz · without its markers: tone.wav.labels.json "
+         "cannot be read", True),
+        ("已載入 tone.wav — 1.00 秒 @ 16000 Hz · 沒有載入標記：tone.wav.labels.json 讀不了", True)]
+
+
+def test_a_marker_file_that_cannot_be_read_is_left_alone(opened, tone, tmp_path):
+    """Somebody's list with a comma missing is still their list."""
+    there, drain = AudioSession.sidecar_path(tone), _listen(opened)
+    there.write_text('[{"start": 1.0', encoding="utf-8")
+    left = ("The markers are not saved: tone.wav.labels.json cannot be read, and was left as "
+            "it is. Save under Markers writes over it.")
+
+    def said():
+        last = [e for e in drain() if e["type"] == "message"][-1]
+        return last["text"], last.get("warn", False)
+    opened.call("save")
+    assert said() == (NOTHING_NEW, False)                   # no markers to lose
+    opened.call("markers.add", [0.5])
+    opened.call("save")
+    assert said() == (left, True)
+    _edit(opened)
+    opened.call("save_as", [str(tone), True])
+    assert said() == (f"Saved tone.wav · {left}", True)
+    assert there.read_text(encoding="utf-8") == '[{"start": 1.0'
+    opened.call("set_language", ["zh_TW"])
+    assert said() == ("已儲存 tone.wav · 標記沒有存：tone.wav.labels.json 讀不了，所以沒有動它。"
+                      "要蓋掉它，按標記區的「儲存」。", True)
+    opened.call("markers.save")
+    assert _beside(tone) == [(0.5, "")]
+
+
+def test_markers_that_cannot_be_written_are_said_to_be_missing(opened, tmp_path, monkeypatch):
+    def refused(*_):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(kudio, "save_labels", refused)
+    opened.call("markers.add", [0.5])
+    drain = _listen(opened)
+    state = opened.call("save_as", [str(tmp_path / "mine.wav")])
+    last = [e for e in drain() if e["type"] == "message"][-1]
+    assert last["text"] == ("Saved mine.wav · The markers are not saved: "
+                            "PermissionError: [Errno 13] Permission denied")
+    assert last["warn"] and state["name"] == "mine.wav" and (tmp_path / "mine.wav").exists()
+
+
+def test_a_take_that_was_never_saved_asks_where_to(opened, tmp_path):
+    opened.session.save(tmp_path / "before.wav")
+    opened.session.set_audio(np.zeros(800, np.float32), 8000, name="recording")
+    assert opened.call("save")["save_as"] is True
+
+
 def test_save_as_takes_wav_flac_and_aiff_and_says_no_to_the_rest(opened, tmp_path):
     said = []
     opened.events.subscribe()
@@ -1057,5 +1332,11 @@ def test_files_of_the_same_name_are_told_apart_by_their_folders(studio, tmp_path
         "a/x/take.wav", "b/x/take.wav", "y/take.wav"]
     # a root brings its own separator, and C:\/take.wav was what showed
     assert shown_names(["/take.wav", "/a/take.wav"]) == ["/take.wav", "a/take.wav"]
+    # a folder of thousands is named each time that the state goes out, under the lock
+    many = [f"/rec/day{i % 2}/take_{i // 2:06}.wav" for i in range(30_000)]
+    began = time.monotonic()
+    assert shown_names(many)[:3] == ["day0/take_000000.wav", "day1/take_000000.wav",
+                                     "day0/take_000001.wav"]
+    assert time.monotonic() - began < 5
     if sys.platform == "win32":
         assert shown_names(["C:\\take.wav", "D:\\take.wav"]) == ["C:/take.wav", "D:/take.wav"]

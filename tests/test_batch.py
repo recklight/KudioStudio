@@ -163,6 +163,7 @@ class Fake {
   set() {}
   clear() { this.rows = {}; }
   show() {}
+  async ask(answer) { this.text = await answer.catch(() => ""); }
   setBusy() {}
 }
 globalThis.document = { createElement: (tag) => new Fake(tag) };

@@ -8,7 +8,7 @@
 import { ticks, timeTick } from "./format.js";
 import { pixelRatio, pointIn } from "./zoom.js";
 
-const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+export const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 /** A drag shorter than this is a click. */
 const CLICK_PIXELS = 3;
@@ -25,7 +25,8 @@ export class TimePlot {
   /**
    * @param canvas   the element to draw on
    * @param view     the shared TimeView
-   * @param hooks    { onSelect(t0, t1), onSeek(t), onHover(t, y) | onHover(null) }
+   * @param hooks    { onSelect(t0, t1), onSeek(t), onHover(t, y) | onHover(null) };
+   *                 without an onSelect a drag selects nothing
    */
   constructor(canvas, view, hooks = {}) {
     this.canvas = canvas;
@@ -36,6 +37,9 @@ export class TimePlot {
     this.selection = null;      // [t0, t1] or null
     this.playhead = null;       // seconds or null
     this.markers = [];          // [{ start, end, label }]
+    this.of = "";               // whose audio to ask the server for; "" the open clip
+    this.origin = 0;            // where the audio starts in its file, for the axis
+    this.timeText = timeTick;
     this.hoverX = null;
     this.drag = null;
     this.colors = {};
@@ -54,9 +58,19 @@ export class TimePlot {
   }
 
   readColors() {
-    for (const name of ["canvas", "border", "edge", "axis", "accent", "marker", "text", "hint"]) {
+    for (const name of ["canvas", "ink", "grid", "border", "axis", "hint", "wave", "wave-mid",
+                        "loudness", "pitch", "select", "select-fill", "select-on-image",
+                        "select-fill-on-image", "playhead", "marker", "marker-on-image"]) {
       this.colors[name] = css(`--${name}`);
     }
+  }
+
+  /** The colours of what lies over the plot. The spectrogram has others: what
+   *  is under them there is its image, and not the canvas. */
+  get over() {
+    const c = this.colors;
+    return { select: c.select, fill: c["select-fill"], playhead: c.playhead,
+             marker: c.marker, tab: c.canvas };
   }
 
   // ------------------------------------------------------------ geometry
@@ -111,17 +125,17 @@ export class TimePlot {
     if (!this.width) return;
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.clearRect(0, 0, this.width, this.height);
-    const a = this.area;
+    // painted, margins and all: a plot saved as an image stands on another ground
     ctx.fillStyle = this.colors.canvas;
-    roundRect(ctx, a.x, a.y, a.w, a.h, 6);
-    ctx.fill();
+    ctx.fillRect(0, 0, this.width, this.height);
+    const a = this.area;
 
     ctx.save();
-    roundRect(ctx, a.x, a.y, a.w, a.h, 6);
+    ctx.beginPath();
+    ctx.rect(a.x, a.y, a.w, a.h);
     ctx.clip();
-    this.drawContent(ctx, a);
     this.drawTimeGrid(ctx, a);
+    this.drawContent(ctx, a);
     this.drawMarkers(ctx, a);
     this.drawSelection(ctx, a);
     this.drawPlayhead(ctx, a);
@@ -131,13 +145,9 @@ export class TimePlot {
     this.drawTimeAxis(ctx, a);
     this.drawValueAxis(ctx, a);
     this.drawRightAxis(ctx, a);
-    ctx.strokeStyle = this.colors.border;
-    ctx.lineWidth = 1;
-    roundRect(ctx, a.x + 0.5, a.y + 0.5, a.w - 1, a.h - 1, 6);
-    ctx.stroke();
   }
 
-  /** What the plot is of; drawn under the grid and the overlays. */
+  /** What the plot is of; drawn over the grid and under the overlays. */
   drawContent() {}
 
   /** The vertical axis's labels, in the left margin. */
@@ -155,13 +165,18 @@ export class TimePlot {
     this.requestDraw();
   }
 
+  /** The ticks, round numbers in the file rather than from where the audio starts. */
+  timeTicks(a) {
+    return ticks(this.view.t0 + this.origin, this.view.t1 + this.origin, a.w, 90);
+  }
+
   drawTimeGrid(ctx, a) {
-    const { values } = ticks(this.view.t0, this.view.t1, a.w, 90);
-    ctx.strokeStyle = "rgba(127, 150, 175, 0.10)";
+    const { values } = this.timeTicks(a);
+    ctx.strokeStyle = this.colors.grid;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (const v of values) {
-      const x = Math.round(this.timeToX(v)) + 0.5;
+      const x = Math.round(this.timeToX(v - this.origin)) + 0.5;
       ctx.moveTo(x, a.y);
       ctx.lineTo(x, a.y + a.h);
     }
@@ -169,29 +184,32 @@ export class TimePlot {
   }
 
   drawTimeAxis(ctx, a) {
-    const { step, values } = ticks(this.view.t0, this.view.t1, a.w, 90);
+    const { step, values } = this.timeTicks(a);
     ctx.fillStyle = this.colors.axis;
     ctx.font = `11px ${monoFont()}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     for (const v of values) {
-      const x = this.timeToX(v);
+      const x = this.timeToX(v - this.origin);
       if (x < a.x + 12 || x > a.x + a.w - 12) continue;
-      ctx.fillText(timeTick(v, step), x, a.y + a.h + 6);
+      ctx.fillText(this.timeText(v, step), x, a.y + a.h + 6);
     }
   }
 
   drawMarkers(ctx, a) {
     if (!this.markers.length) return;
+    const { marker } = this.over;
     ctx.save();
     for (const m of this.markers) {
       const x0 = this.timeToX(m.start);
       if (m.end !== null && m.end !== undefined && m.end > m.start) {
         const x1 = this.timeToX(m.end);
-        ctx.fillStyle = "rgba(169, 147, 245, 0.10)";
+        ctx.globalAlpha = 0.1;
+        ctx.fillStyle = marker;
         ctx.fillRect(x0, a.y, x1 - x0, a.h);
+        ctx.globalAlpha = 1;
       }
-      ctx.strokeStyle = this.colors.marker;
+      ctx.strokeStyle = marker;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
       ctx.moveTo(Math.round(x0) + 0.5, a.y);
@@ -203,11 +221,12 @@ export class TimePlot {
     ctx.restore();
   }
 
-  /** Each marker's name at the top of its line, on a dark tab so it reads
-   *  over the spectrogram too, cut short where the next marker or the edge
+  /** Each marker's name at the top of its line, on a tab so it reads over
+   *  whatever is drawn there, cut short where the next marker or the edge
    *  of the plot comes first. The list beside the plots has it in full. */
   drawMarkerLabels(ctx, a) {
-    ctx.font = `11px ${monoFont()}`;
+    const { marker, tab } = this.over;
+    ctx.font = `11px ${css("--font-ui")}`;
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
     const shown = this.markers.filter((m) => m.label)
@@ -223,9 +242,9 @@ export class TimePlot {
       }
       const w = ctx.measureText(text).width + 8;
       if (w > right - left || text === "…") return;
-      ctx.fillStyle = "rgba(15, 17, 26, 0.72)";
+      ctx.fillStyle = tab;
       ctx.fillRect(left, a.y + 2, w, 16);
-      ctx.fillStyle = this.colors.marker;
+      ctx.fillStyle = marker;
       ctx.fillText(text, left + 4, a.y + 4);
     });
   }
@@ -235,9 +254,10 @@ export class TimePlot {
     if (!s) return;
     const x0 = this.timeToX(s[0]);
     const x1 = this.timeToX(s[1]);
-    ctx.fillStyle = this.selectionFill();
+    const { select, fill } = this.over;
+    ctx.fillStyle = fill;
     ctx.fillRect(x0, a.y, x1 - x0, a.h);
-    ctx.strokeStyle = this.colors.accent;
+    ctx.strokeStyle = select;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     for (const x of [x0, x1]) {
@@ -247,25 +267,16 @@ export class TimePlot {
     ctx.stroke();
   }
 
-  /** A wash that reads as "highlighted" over a dark trace; plots that draw
-   *  a bright image turn it down. */
-  selectionFill() { return "rgba(255, 176, 46, 0.16)"; }
-
   drawPlayhead(ctx, a) {
     if (this.playhead === null) return;
     const x = Math.round(this.timeToX(this.playhead)) + 0.5;
     if (x < a.x || x > a.x + a.w) return;
-    ctx.save();
-    ctx.strokeStyle = this.colors.accent;
-    ctx.shadowColor = this.colors.accent;
-    ctx.shadowBlur = 8;
+    ctx.strokeStyle = ctx.fillStyle = this.over.playhead;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(x, a.y);
     ctx.lineTo(x, a.y + a.h);
     ctx.stroke();
-    ctx.restore();
-    ctx.fillStyle = this.colors.accent;
     ctx.beginPath();
     ctx.moveTo(x - 5, a.y);
     ctx.lineTo(x + 5, a.y);
@@ -276,13 +287,16 @@ export class TimePlot {
 
   drawHover(ctx, a) {
     if (this.hoverX === null || this.drag) return;
-    ctx.strokeStyle = "rgba(214, 226, 238, 0.25)";
+    ctx.save();
+    ctx.globalAlpha = 0.4;
+    ctx.strokeStyle = this.over.playhead;
     ctx.lineWidth = 1;
     ctx.beginPath();
     const x = Math.round(this.hoverX) + 0.5;
     ctx.moveTo(x, a.y);
     ctx.lineTo(x, a.y + a.h);
     ctx.stroke();
+    ctx.restore();
   }
 
   // ------------------------------------------------------------ state
@@ -307,7 +321,8 @@ export class TimePlot {
       return;
     }
     if (e.button !== 0) return;
-    if (e.shiftKey) {
+    const selects = Boolean(this.hooks.onSelect);
+    if (e.shiftKey && selects) {
       // Shift carries the selection to the click, from whichever edge is
       // further away, or selects from the playhead when there is none
       const t = Math.min(Math.max(this.xToTime(x), 0), this.view.duration);
@@ -324,7 +339,7 @@ export class TimePlot {
     }
     let mode = "pending";
     let anchor = this.xToTime(x);
-    if (this.selection) {
+    if (this.selection && selects) {
       const xa = this.timeToX(this.selection[0]);
       const xb = this.timeToX(this.selection[1]);
       if (Math.abs(x - xa) <= EDGE_PIXELS) { mode = "edge"; anchor = this.selection[1]; }
@@ -350,6 +365,7 @@ export class TimePlot {
       return;
     }
     if (d.mode === "pending" && Math.abs(x - d.x) < CLICK_PIXELS) return;
+    if (!this.hooks.onSelect) { d.mode = "nothing"; return; }       // nor is it a click
     if (d.mode === "pending") d.mode = "select";
     const t = Math.min(Math.max(this.xToTime(x), 0), this.view.duration);
     this.selection = [Math.min(d.anchor, t), Math.max(d.anchor, t)];
@@ -391,7 +407,7 @@ export class TimePlot {
   }
 
   nearEdge(x) {
-    if (!this.selection) return false;
+    if (!this.selection || !this.hooks.onSelect) return false;
     return Math.abs(x - this.timeToX(this.selection[0])) <= EDGE_PIXELS ||
            Math.abs(x - this.timeToX(this.selection[1])) <= EDGE_PIXELS;
   }
@@ -418,16 +434,6 @@ export class TimePlot {
   doubleClick() { this.hooks.onDoubleClick?.(); }
 }
 
-export function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
 export function monoFont() {
-  return getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace";
+  return css("--font-mono") || "monospace";
 }

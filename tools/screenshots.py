@@ -14,6 +14,9 @@ Whichever of those is installed is used; KUDIOSTUDIO_BROWSER names another.
 The protocol runs over a websocket, which the standard library does not
 have, so the few lines of one this needs are written out below rather than
 installed.
+
+The recordings are made here, the same ones every time, and a path on the
+page is shown as if they lay in R:\\rec.
 """
 from __future__ import annotations
 
@@ -114,35 +117,48 @@ def small_corpus(root: Path) -> Path:
     return kudio.save_manifest(root / "mixed" / "manifest.json", syx.manifest())
 
 
-def survey_corpus(root: Path) -> Path:
-    """Two folders of two-second takes named by the time they began, for
-    the Survey panel. "day" runs for three minutes with a 40-second gap
-    after its 30th take and a 50 Hz hum switched on for its last 20; one
-    take is driven into the rails. "night" is quieter and has no hum, so
-    the folder spectra part at 50 Hz and its harmonics. Each take has a
-    knock in it, a decaying 800 Hz burst, so that steady noise alone does
-    not give every take a low estimated SNR and a ring on the timeline."""
+def survey_corpus(root: Path, day: int = 60, night: int = 40) -> Path:
+    """Two folders of two-second takes named by the time they began, for the
+    page of the checks, with *day* takes in the one and *night* in the other.
+    "day" has a 40-second gap after its 30th take and a 50 Hz hum switched on
+    for its last 20, and it is where things went wrong: a take driven into the
+    rails, one that ends early, one that drops out for a third of a second,
+    one that is no recording at all, and one that begins with the second the
+    take before it ended with. "night" is quieter and has no hum, so the
+    folder spectra part at 50 Hz and its harmonics. Each take has a knock in
+    it, a decaying 800 Hz burst, so that steady noise alone does not give
+    every take a low estimated SNR and a ring on the timeline."""
     t = np.arange(2 * SR) / SR
     hum = sum(0.02 / k * np.sin(2 * np.pi * 50 * k * t) for k in range(1, 9))
-    for folder, level, count in (("day", 0.02, 60), ("night", 0.006, 40)):
+    for folder, level, count in (("day", 0.02, day), ("night", 0.006, night)):
         (root / folder).mkdir(parents=True)
         rng = np.random.default_rng(len(folder))
-        clock = 0
+        clock, before = 0, None
         for i in range(count):
             y = level * rng.standard_normal(t.size)
             start = rng.uniform(0.2, 1.4)
             knock = (t >= start) & (t < start + 0.4)
             y[knock] += (20 * level * np.exp(-(t[knock] - start) / 0.1)
                          * np.sin(2 * np.pi * 800 * t[knock]))
-            if folder == "day" and i >= count - 20:
-                y = y + hum
-            if folder == "day" and i == 12:
-                y = np.clip(40 * y, -1, 1)
-            if folder == "day" and i == 30:
-                clock += 40
+            if folder == "day":
+                if i >= count - 20:
+                    y = y + hum
+                if i == 12:
+                    y = np.clip(8 * y, -1, 1)
+                if i == 25:
+                    y[int(0.9 * SR):int(1.25 * SR)] = 0
+                if i == 50:
+                    y[:SR] = before[SR:]
+                if i == 30:
+                    clock += 40
+            before = y
             minutes, seconds = divmod(clock, 60)
-            name = f"take_20261120_09{minutes:02d}{seconds:02d}.wav"
-            kudio.save_wave(root / folder / name, y.astype(np.float32), SR)
+            take = root / folder / f"take_20261120_09{minutes:02d}{seconds:02d}.wav"
+            kudio.save_wave(take, y.astype(np.float32), SR)
+            if folder == "day" and i == 20:
+                take.write_bytes(take.read_bytes()[:40000])
+            if folder == "day" and i == 40:
+                take.write_bytes(b"\0" * 4096)
             clock += 2
     return root
 
@@ -243,34 +259,56 @@ class DevTools:
 def open_browser(profile: Path) -> Tuple[subprocess.Popen, DevTools]:
     process = subprocess.Popen(
         [browser(), "--headless=new", f"--user-data-dir={profile}", "--remote-debugging-port=0",
-         "--no-first-run", "--no-default-browser-check", "--hide-scrollbars",
+         "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio",
          "--force-color-profile=srgb", "about:blank"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    port_file = profile / "DevToolsActivePort"
-    deadline = time.monotonic() + 30
-    while not port_file.is_file() or not port_file.read_text().strip():
-        if time.monotonic() > deadline or process.poll() is not None:
-            raise SystemExit("the browser did not start")
-        time.sleep(0.1)
-    port = int(port_file.read_text().split()[0])
-    targets = json.loads(urlopen(f"http://127.0.0.1:{port}/json/list").read())
-    page = next(t for t in targets if t.get("type") == "page")
-    return process, DevTools(page["webSocketDebuggerUrl"])
+    try:
+        port_file = profile / "DevToolsActivePort"
+        deadline = time.monotonic() + 30
+        while not port_file.is_file() or not port_file.read_text().strip():
+            if time.monotonic() > deadline or process.poll() is not None:
+                raise SystemExit("the browser did not start")
+            time.sleep(0.1)
+        port = int(port_file.read_text().split()[0])
+        targets = json.loads(urlopen(f"http://127.0.0.1:{port}/json/list", timeout=30).read())
+        page = next(t for t in targets if t.get("type") == "page")
+        return process, DevTools(page["webSocketDebuggerUrl"])
+    except BaseException:
+        close_browser(process)
+        raise
+
+
+def close_browser(process: subprocess.Popen, tools: Optional[DevTools] = None) -> None:
+    """Have the browser close itself, which takes its helpers along and lets go of the
+    profile folder; one that does not answer, or was never reached, is ended."""
+    if tools is not None:
+        try:
+            tools.call("Browser.close")
+            process.wait(10)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            pass
+    if process.poll() is None:
+        process.kill()
+    process.wait()
 
 
 # ------------------------------------------------------------------ the page
 
 class Page:
-    def __init__(self, tools: DevTools, suffix: str, out: Path, language: str = "en"):
+    def __init__(self, tools: DevTools, suffix: str, out: Path, language: str = "en",
+                 scratch: Optional[Path] = None):
         self.tools = tools
         self.suffix = suffix
         self.language = language
         self.out = out
+        self.scratch = scratch
         self.size(*WINDOW_SIZE)
 
     def size(self, width: int, height: int) -> None:
         self.tools.call("Emulation.setDeviceMetricsOverride", width=width, height=height,
                         deviceScaleFactor=1, mobile=False)
+        # the page hears of it with the next frame, and would close a menu opened before that
+        self.js("new Promise((done) => requestAnimationFrame(() => done()))")
 
     def js(self, expression: str):
         result = self.tools.call("Runtime.evaluate", expression=expression,
@@ -295,6 +333,12 @@ class Page:
         self.tools.call("Page.navigate", url=url)
         self.wait("document.querySelector('#rail button')", what="the tool rail")
 
+    def turn(self, name: str) -> None:
+        """To the page "check", which the window opens with, or to "edit"."""
+        self.click(f"document.getElementById('page-{name}')")
+        self.wait(f"document.getElementById('app').dataset.page === '{name}'",
+                  what=f"the page {name}")
+
     def tool(self, name: str) -> None:
         self.js(f"document.querySelector('[data-tool=\"{name}\"]').click()")
         if name != "inspect":
@@ -305,16 +349,27 @@ class Page:
     def click(self, expression: str) -> None:
         self.js(f"({expression}).click()")
 
-    def button(self, panel: str, text: str) -> str:
-        """An expression for the button in *panel* whose label is *text*, in
-        English; the page shows it in the window's language."""
+    def labelled(self, within: str, text: str) -> str:
+        """An expression for the button in *within*, a selector, whose label starts
+        with *text*, in English; the page shows it in the window's language."""
         label = i18n.translate(text, self.language)
-        return (f"[...document.querySelectorAll('[data-panel-host=\"{panel}\"] button')]"
-                f".find((b) => b.textContent === {json.dumps(label)})")
+        return (f"[...document.querySelectorAll({json.dumps(f'{within} button')})]"
+                f".find((b) => b.textContent.startsWith({json.dumps(label)}))")
+
+    def button(self, panel: str, text: str) -> str:
+        return self.labelled(f'[data-panel-host="{panel}"]', text)
 
     def save(self, name: str, element: Optional[str] = None, rect: Optional[str] = None) -> None:
         """The page, or the box of *element* (a JS expression), or *rect*
         (one that gives [x, y, width, height]), as docs/images/<name>.png."""
+        if self.scratch is not None:
+            # where the recordings really are is this machine's business; a call on the
+            # page has the path as Python writes it, with every backslash twice
+            here = str(self.scratch)
+            shown = self.js(SHOWN_AS % json.dumps([[here, here.replace("\\", "\\\\")],
+                                                   "R:" if os.name == "nt" else ""]))
+            if str(Path.home()) in shown.replace("\\\\", "\\"):
+                raise SystemExit(f"{name} would show a folder of this machine")
         params = {"format": "png"}
         if element:
             rect = (f"(() => {{ const r = ({element}).getBoundingClientRect();"
@@ -338,6 +393,19 @@ class Page:
         }})()""")
 
 
+#: One path, by any of its spellings, for another in the words of the page and in its
+#: boxes. Gives all that is there to be read then.
+SHOWN_AS = """(([spelled, to]) => {
+    const other = (s) => spelled.reduce((out, from) => out.replaceAll(from, to), s);
+    const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (words.nextNode()) {
+        const { data } = words.currentNode;
+        if (other(data) !== data) words.currentNode.data = other(data);
+    }
+    const boxes = [...document.querySelectorAll('input')];
+    for (const box of boxes) if (other(box.value) !== box.value) box.value = other(box.value);
+    return [document.body.innerText, ...boxes.map((box) => box.value)].join('\\n');
+})(%s)"""
 STAGE = "document.getElementById('stage')"
 SECTION_OF = "document.getElementById('{}').closest('section')"
 
@@ -355,17 +423,19 @@ def main(argv=None) -> int:
     kudio.play_audio = lambda *a, **k: None     # never make noise from a script
 
     with tempfile.TemporaryDirectory() as raw:
-        scratch = Path(raw)
+        scratch = Path(raw).resolve()
         studio = Studio(prefs=Prefs(scratch / "window.json"), language=args.lang)
         studio.panel("claude").keys = NoKey()
         server = LocalServer(studio, 0)
         server.start()
-        process, tools = open_browser(scratch / "profile")
         try:
-            page = Page(tools, suffix, args.out, args.lang)
-            shoot(page, studio, server, scratch)
+            process, tools = open_browser(scratch / "profile")
+            try:
+                page = Page(tools, suffix, args.out, args.lang, scratch)
+                shoot(page, studio, server, scratch)
+            finally:
+                close_browser(process, tools)
         finally:
-            process.kill()
             server.close()
             studio.shutdown()
     print("done")
@@ -402,11 +472,13 @@ def open_demo(page: Page, studio: Studio, clip: Path) -> None:
 def shoot(page: Page, studio: Studio, server: LocalServer, scratch: Path) -> None:
     demo = demo_clip(scratch / "demo.wav")
     page.open(server.url)
+    shoot_checks(page, studio, server, scratch)
+    page.turn("edit")
     open_demo(page, studio, demo)
 
-    print("window and analysis views")
+    print("one file and its analysis views")
     page.tool("effects")
-    page.save("main")
+    page.save("edit")
     page.save("sidebar_markers", element=SECTION_OF.format("marker-list"))
     page.save("analysis_stft", element=STAGE)
     for mode in ("mel", "mfcc"):
@@ -467,18 +539,12 @@ def shoot(page: Page, studio: Studio, server: LocalServer, scratch: Path) -> Non
     with studio.lock:
         studio.session.clear_selection()
     page.tool("pitch")
-    page.js("""(() => {
-        const host = document.querySelector('[data-panel-host="pitch"]');
-        const range = host.querySelector('select');
-        range.value = String(range.options.length - 1);
-        range.dispatchEvent(new Event('change'));
-        const [fmin, fmax] = host.querySelectorAll('input.num');
-        for (const [box, value] of [[fmin, 250], [fmax, 1800]]) {
-          box.value = value;
-          box.dispatchEvent(new Event('change'));
-        }
-    })()""")
-    page.settle(0.5)
+    host = "document.querySelector('[data-panel-host=\"pitch\"]')"
+    for i, (bound, value) in enumerate((("fmin", 250), ("fmax", 1800))):
+        page.js(f"((box) => {{ box.value = {value}; box.dispatchEvent(new Event('change')); }})"
+                f"({host}.querySelectorAll('input.num')[{i}])")
+        page.wait(f"{host}.querySelector('.call-text').textContent.includes('{bound}={value}')",
+                  what=f"{bound} in the call")
     page.click(page.button("pitch", "Track pitch"))
     page.settle(0.5)
     if not studio.jobs.wait(120):
@@ -501,7 +567,11 @@ def shoot(page: Page, studio: Studio, server: LocalServer, scratch: Path) -> Non
     page.click("document.getElementById('show-loudness')")
     page.settle(2.0)
     page.save("analysis_loudness", element=STAGE)
-    page.save("sidebar_levels", element=SECTION_OF.format("levels"))
+    # the section has no margin of its own
+    page.save("sidebar_levels", rect=f"""(() => {{
+        const r = {SECTION_OF.format("levels")}.getBoundingClientRect();
+        return [r.x - 12, r.y - 12, r.width + 24, r.height + 12];
+    }})()""")
     page.click("document.getElementById('show-loudness')")
     open_demo(page, studio, demo)
 
@@ -563,27 +633,66 @@ def shoot(page: Page, studio: Studio, server: LocalServer, scratch: Path) -> Non
     page.save_panel("panel_manifest", "manifest")
     page.size(*WINDOW_SIZE)
 
-    print("surveying a folder")
-    page.size(WINDOW_SIZE[0], PANEL_HEIGHT)
-    page.tool("survey")
-    studio.call("survey.run", [str(survey_corpus(scratch / "survey"))])
-    if not studio.jobs.wait(120):
-        raise SystemExit("the survey never finished")
-    page.wait("!document.querySelector('[data-panel-host=\"survey\"] button.primary').disabled",
-              what="the survey's results")
-    page.settle(0.8)
-    page.save_panel("panel_survey", "survey")
+
+def shoot_checks(page: Page, studio: Studio, server: LocalServer, scratch: Path) -> None:
+    """The page of the checks, from the folder that is chosen to the timeline, and then a
+    run of a longer one. Nothing is looked up by the words on it, and every time on it is
+    what the run took."""
+    print("checking a folder")
+    go = "document.querySelector('#check-go .primary')"
+
+    def choose(folder: Path) -> None:
+        studio.events.publish("dropped", paths=[str(folder)], folders=[str(folder)], unplaced=[])
+        page.wait(f"{go} && !{go}.disabled && document.getElementById('start-main')"
+                  f".textContent.includes({json.dumps(folder.name)})", what="the folder to be listed")
+
+    page.wait(go, what="the page of the checks")
+    choose(survey_corpus(scratch / "rec"))
+    page.click("document.querySelector('[data-check=level]')")      # its settings, at the side
+    page.size(WINDOW_SIZE[0], 1030)         # down to the last of them, and what is saved
+    page.settle()
+    page.save("check_setup")
     page.size(*WINDOW_SIZE)
-    view = "document.getElementById('panel-view')"
-    for name, label in (("survey_table", "Show the table"), ("survey_spectra", "Folder spectra"),
-                        ("survey_timeline", "Timeline")):
-        page.click(page.button("survey", label))
-        page.wait(f"{view}.querySelector('table, svg')", what=label)
-        if name == "survey_table":
-            # sorted by the clipped samples, the page's own click on the heading
-            page.click(f"{view}.querySelectorAll('table.data th')[4]")
+    page.click(go)
+    page.wait("!document.getElementById('check-results').hidden", what="the results")
+    clipped = studio.panel("survey")._report.columns().index("Clipped")
+    page.open(server.url)
+    # ▶ has nothing to do with a picture, and its clock would run on in it
+    page.js("HTMLMediaElement.prototype.play = async () => {}")
+    page.js("navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audiooutput' }]")
+    page.wait("!document.getElementById('found-table').disabled", what="the results")
+    page.settle()
+    for _ in range(9):              # to the take that drops out, which shows best
+        if page.js("document.getElementById('excerpt-name').textContent").endswith("090050.wav"):
+            break
+        page.click("document.getElementById('excerpt-next')")
+        page.settle()
+    else:
+        raise SystemExit("the take that drops out is not on the list")
+    page.wait("!document.getElementById('excerpt-plots').hidden", what="the place in the file")
+    page.settle(1.5)
+    page.save("main")
+    for name in ("table", "spectra", "timeline"):
+        page.click(f"document.getElementById('found-{name}')")
+        page.wait("document.querySelector('#found-view button, #found-view svg')",
+                  what=f"the {name}")
+        # every column of the table; the others are drawn as wide as there is room
+        page.size(1760 if name == "table" else WINDOW_SIZE[0], WINDOW_SIZE[1])
+        if name == "table":
+            # the clipped ones first, by the page's own click on the heading
+            page.click(f"document.querySelectorAll('.figure-head button')[{clipped}]")
         page.settle(1.0)
-        page.save(name, element=view)
+        page.save(f"survey_{name}", element="document.getElementById('found-view')")
+
+    # one that goes on for long enough to say how much longer, which is after five seconds
+    choose(survey_corpus(scratch / "rec_november", day=480, night=320))
+    page.click(go)
+    page.wait("document.querySelector('#check-run .run-time')?.lastChild.textContent",
+              what="the time that is left")
+    page.save("check_running")
+    studio.call("survey.stop", ["job"])
+    if not studio.jobs.wait(60):
+        raise SystemExit("the checks never stopped")
 
 
 if __name__ == "__main__":

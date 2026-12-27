@@ -17,7 +17,7 @@ export async function mount(root, ctx) {
   const info = await ctx.call("describe");
 
   // ------------------------------------------------------------- source
-  const source = ui.section("kudio.load_manifest");
+  const source = ui.section("Open a manifest", { tip: "kudio.load_manifest" });
   const pathBox = ui.text({ placeholder: "no manifest open" });
   pathBox.readOnly = true;
   const openFile = ui.button("Open…", { onClick: pick });
@@ -93,7 +93,7 @@ export async function mount(root, ctx) {
   let asked = new Set();         // chunk starts asked for under this view
   let generation = 0;            // bumped by every new view; late replies are dropped
   let selection = null;
-  let unsaved = false;          // the window's word: opening a row would lose audio
+  let wouldLose = false;        // the window's word: opening a row would lose audio
 
   function applyView(next, { reset = false } = {}) {
     if (!next) return;
@@ -309,7 +309,7 @@ export async function mount(root, ctx) {
 
   async function open() {
     if (!selection?.can_open) return;
-    if (unsaved && !(await ctx.dialogs.confirmReplace({
+    if (wouldLose && !(await ctx.dialogs.confirmReplace({
       title: t("Open another file?"), submit: t("Open"),
     }))) return;
     await ctx.call("open_row");
@@ -318,7 +318,7 @@ export async function mount(root, ctx) {
   applyView(info.view, { reset: true });
 
   return {
-    state(s) { unsaved = Boolean(s.unsaved); },
+    state(s) { wouldLose = Boolean(s.would_lose); },
     event(e) {
       if (e.view) applyView(e.view, { reset: e.reset });
       if (e.selection) applySelection(e.selection);

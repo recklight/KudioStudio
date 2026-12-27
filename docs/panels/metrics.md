@@ -38,7 +38,7 @@ float audio that goes past 1.0 while still tracing its waveform. Only a flat
 run pinned at the rail is information that is gone.
 
 Under the button goes what is wrong with the recording, one line per problem,
-in the warning colour:
+in the warning colour and with a ▲ in front:
 
 | The line says | When |
 |---|---|

@@ -152,4 +152,4 @@ def test_the_page_has_the_edge_and_says_the_whole_name():
     assert "li.title = `${file.name}\\n${file.path}`;" in main
     assert "fitNames(list);" in main
     css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
-    assert "grid-template-columns: var(--side-w) minmax(0, 1fr) 420px;" in css
+    assert "grid-template-columns: min(var(--side-w), max(200px, 100% - 732px))" in css

@@ -182,9 +182,8 @@ def test_the_result_follows_the_language(studio, tree, tmp_path):
 
 def test_every_tool_on_the_rail_has_its_page(studio):
     rail = studio.call("rail")
-    assert [e["id"] for e in rail] == ["inspect", "effects", "enhance", "compare", "record",
-                                       "synthesize", "manifest", "pitch", "metrics", "batch",
-                                       "survey", "claude"]
+    assert [e["id"] for e in rail] == ["inspect", "metrics", "pitch", "effects", "enhance", "compare",
+                                       "record", "synthesize", "manifest", "batch", "claude"]
     assert all(e["script"] for e in rail[1:])
 
 

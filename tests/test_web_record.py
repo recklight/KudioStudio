@@ -648,9 +648,9 @@ def test_a_take_asks_before_it_replaces_audio_no_file_holds(studio):
         const titles = [];
         ctx.dialogs = { confirmReplace: async (q) => { titles.push(q.title); return answer; } };
         const record = primary();
-        mounted.state({ unsaved: false });
+        mounted.state({ would_lose: false });
         await click(record);
-        mounted.state({ unsaved: true });
+        mounted.state({ would_lose: true });
         await click(record);                            // declined
         answer = true;
         await click(record);                            // agreed

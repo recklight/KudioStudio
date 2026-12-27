@@ -6,6 +6,11 @@
 let exact = new Map();
 let templates = [];
 
+// a value that is the name of a recording, or a path to it: "speech 01.wav" is no speech
+// number 1. The sentence left out ends in one too, and is a reason inside another sentence
+const RECORDING = new RegExp("^(?!it holds the input ).*\\."
+  + "(?:wav|flac|ogg|oga|opus|mp3|aiff?|aifc|m4a|mp4|aac|wma|webm|amr|caf|w64|rf64|au|snd)$", "i");
+
 function compile(key) {
   const parts = key.split("{}");
   if (parts.length === 1) return null;
@@ -26,6 +31,13 @@ export function load(table) {
   templates = found.sort((a, b) => b.staticLength - a.staticLength);
 }
 
+/** *text*, with a "{}" for each of *values*, in the current language, and those put in as
+ *  they are: the names of files and folders, which are no words of ours. */
+export function put(text, ...values) {
+  let i = 0;
+  return t(text.replace(/\{\}/g, () => `\0${i++}\0`)).replace(/\0(\d+)\0/g, (_, n) => values[n]);
+}
+
 /** *text* in the current language; unchanged when there is no translation. */
 export function t(text) {
   if (!text) return text;
@@ -35,7 +47,7 @@ export function t(text) {
     const m = text.match(pattern);
     if (m) {
       // each value is shorter than the text it came from, so this ends
-      const values = m.slice(1).map((v) => (v ? t(v) : v));
+      const values = m.slice(1).map((v) => (RECORDING.test(v) ? v : t(v)));
       // "{}" takes the values in order; "{1}" names one, where the
       // translation needs them in another order than the English
       let i = 0;

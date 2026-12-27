@@ -19,9 +19,8 @@ export class WaveformPlot extends TimePlot {
     this.chunk = null;          // { kind, start, step, values }
     this.controller = null;
     this.timer = null;
-    this.waveColor = getComputedStyle(document.documentElement).getPropertyValue("--wave").trim();
-    this.loudnessColor = getComputedStyle(document.documentElement).getPropertyValue("--loudness").trim();
     this.loudness = null;       // { times, lufs, lo, hi } while shown
+    this.flag = "";             // what the selection's left edge is labelled with
   }
 
   /** Short-term loudness over the waveform, or null to take it down. */
@@ -89,6 +88,7 @@ export class WaveformPlot extends TimePlot {
     this.controller = new AbortController();
     const columns = Math.min(4096, Math.max(1, Math.round(this.area.w * (this.dpr || 1))));
     const asked = { t0: this.view.t0, t1: this.view.t1, columns };
+    if (this.of) asked.of = this.of;
     try {
       const { meta, buffer } = await data("peaks", asked, this.controller.signal);
       if (Number(meta.version) !== this.version) return;    // an edit landed meanwhile
@@ -114,12 +114,12 @@ export class WaveformPlot extends TimePlot {
   }
 
   drawContent(ctx, a) {
-    // amplitude grid: the zero line stronger than the rest
+    // amplitude grid: the zero line darker than the rest
     const { values } = ticks(-this.peak, this.peak, a.h * 0.94, 30);
     ctx.lineWidth = 1;
     for (const v of values) {
       const y = Math.round(this.yOf(v, a)) + 0.5;
-      ctx.strokeStyle = v === 0 ? "rgba(127, 150, 175, 0.28)" : "rgba(127, 150, 175, 0.08)";
+      ctx.strokeStyle = v === 0 ? this.colors.border : this.colors.grid;
       ctx.beginPath();
       ctx.moveTo(a.x, y);
       ctx.lineTo(a.x + a.w, y);
@@ -133,13 +133,29 @@ export class WaveformPlot extends TimePlot {
     this.drawLoudness(ctx, a);
   }
 
+  drawSelection(ctx, a) {
+    super.drawSelection(ctx, a);
+    if (!this.selection || !this.flag) return;
+    const x = this.timeToX(this.selection[0]);
+    if (x < a.x || x > a.x + a.w) return;
+    ctx.font = `600 12px ${monoFont()}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const w = ctx.measureText(this.flag).width + 12;
+    const left = x - w < a.x ? x : x - w;         // on the other side at the start of the plot
+    ctx.fillStyle = this.over.select;
+    ctx.fillRect(left, a.y, w, 18);
+    ctx.fillStyle = this.colors.ink;
+    ctx.fillText(this.flag, left + 6, a.y + 9.5);
+  }
+
   /** -inf, digital silence, comes as null: a gap in the line, which is what
    *  silence should look like, rather than a drop to some floor. */
   drawLoudness(ctx, a) {
     const curve = this.loudness;
     if (!curve) return;
     ctx.save();
-    ctx.strokeStyle = this.loudnessColor;
+    ctx.strokeStyle = this.colors.loudness;
     ctx.lineWidth = 2;
     ctx.lineJoin = "round";
     ctx.beginPath();
@@ -160,7 +176,7 @@ export class WaveformPlot extends TimePlot {
     if (!this.loudness) return;
     const { lo, hi } = this.loudness;
     const { values } = ticks(lo, hi, a.h, 26);
-    ctx.fillStyle = this.loudnessColor;
+    ctx.fillStyle = this.colors.loudness;
     ctx.font = `11px ${monoFont()}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
@@ -175,10 +191,6 @@ export class WaveformPlot extends TimePlot {
 
   drawPeaks(ctx, a, c) {
     const n = c.values.length / 2;
-    const gradient = ctx.createLinearGradient(0, a.y, 0, a.y + a.h);
-    gradient.addColorStop(0, this.waveColor);
-    gradient.addColorStop(0.5, "rgba(56, 182, 255, 0.55)");
-    gradient.addColorStop(1, this.waveColor);
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
       const x = this.timeToX(c.start + (i + 0.5) * c.step);
@@ -192,16 +204,21 @@ export class WaveformPlot extends TimePlot {
       ctx.lineTo(x, y);
     }
     ctx.closePath();
-    ctx.fillStyle = gradient;
+    const { wave, "wave-mid": middle } = this.colors;
+    let ink = wave;
+    if (middle !== wave) {
+      ink = ctx.createLinearGradient(0, a.y, 0, a.y + a.h);
+      for (const [at, colour] of [[0, wave], [0.5, middle], [1, wave]]) ink.addColorStop(at, colour);
+    }
+    ctx.fillStyle = ctx.strokeStyle = ink;
     ctx.fill();
-    ctx.strokeStyle = "rgba(122, 210, 255, 0.55)";
     ctx.lineWidth = 0.8;
     ctx.stroke();
   }
 
   drawSamples(ctx, a, c) {
     const n = c.values.length;
-    ctx.strokeStyle = this.waveColor;
+    ctx.fillStyle = ctx.strokeStyle = this.colors.wave;
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
@@ -213,7 +230,6 @@ export class WaveformPlot extends TimePlot {
     // close enough to see each sample: mark them
     const spacing = (c.step / this.view.span) * a.w;
     if (spacing >= 7) {
-      ctx.fillStyle = this.waveColor;
       for (let i = 0; i < n; i++) {
         ctx.beginPath();
         ctx.arc(this.timeToX(c.start + i * c.step), this.yOf(c.values[i], a), 2.2, 0, Math.PI * 2);

@@ -293,7 +293,7 @@ def test_a_file_that_will_not_open_is_reported(studio, tmp_path):
 
 def test_every_kind_of_file_the_open_dialog_offers_opens(studio, tmp_path):
     """kudio reads through soundfile, so the dialog offers what soundfile
-    reads; a pattern it has no format for only ever gets "Could not open"."""
+    reads; a file of a pattern that it has no format for never opens."""
     y = (0.3 * np.sin(2 * np.pi * 440 * np.arange(16000) / 16000)).astype(np.float32)
     extensions = re.findall(r"\*\.(\w+)", AUDIO_TYPES[0])
     assert "wav" in extensions
@@ -605,6 +605,8 @@ _JS_STRING = r'"((?:[^"\\]|\\.)*)"'
 #: where the page modules hand English to `t`, directly or through a helper
 _JS_CALLS = re.compile(
     r"(?:\bt|menuText|section|button|check|hint|\.row)\(\s*" + _JS_STRING)
+#: and to `put`, which fills in the names
+_JS_PUT = re.compile(r'\bput\(\s*"([^"]*\{\}[^"]*)"')
 _JS_KEYS = re.compile(
     r"\b(?:label|title|tip|text|placeholder|submit|special)\s*:\s*(?:t\()?" + _JS_STRING)
 #: the TIPS table in main.js: id -> tooltip
@@ -613,7 +615,7 @@ _JS_TIPS = re.compile(r'^\s*"?[\w-]+"?\s*:\s*' + _JS_STRING + r",?\s*$", re.M)
 
 def _js_strings(text):
     found = set()
-    for pattern in (_JS_CALLS, _JS_KEYS):
+    for pattern in (_JS_CALLS, _JS_KEYS, _JS_PUT):
         found |= {json.loads(f'"{s}"') for s in pattern.findall(text)}
     tips = text.split("const TIPS = {", 1)
     if len(tips) == 2:
@@ -711,11 +713,10 @@ def test_every_page_file_is_packaged():
     assert "pywebview" in needs
 
 
-def test_kudio_5_0_1_is_the_floor_and_sounddevice_the_one_sound_backend():
-    """kudio 5 draws the mel axis with mel_band_hz and records both kinds of take
-    through sounddevice, which its [audio] brings, so 4.x is refused at install
-    and PyAudio is asked for nowhere. 5.0.0 is refused too: its true peak brings
-    any rate up to 192 kHz, 6 GiB for a 2 MB file at 250 Hz."""
+def test_kudio_5_3_0_is_the_floor_and_sounddevice_the_one_sound_backend():
+    """kudio records both kinds of take through sounddevice, which its [audio] brings,
+    so PyAudio is asked for nowhere. 5.2 is refused at install: it has no find_gaps, and
+    says of an MP3 that was cut that all of it is there."""
     try:
         import tomllib
     except ImportError:
@@ -728,7 +729,7 @@ def test_kudio_5_0_1_is_the_floor_and_sounddevice_the_one_sound_backend():
               if Requirement(spec).name == "kudio"]
     assert [sorted(r.extras) for r in kudios] == [["audio", "viz"], ["eval"], ["dnsmos"]]
     for r in kudios:
-        assert not r.specifier.contains("5.0.0") and r.specifier.contains("5.0.1"), r
+        assert not r.specifier.contains("5.2.0") and r.specifier.contains("5.3.0"), r
     every = [*project["dependencies"], *(s for specs in extras.values() for s in specs)]
     assert not [s for s in every if Requirement(s).name.lower() in ("pyaudio", "sounddevice")]
     assert extras["audio"] == []
@@ -968,6 +969,19 @@ def test_the_size_guard_counts_the_full_stft_every_view_starts_from(monkeypatch,
     assert "raise hop_length" in str(refused.value)
     monkeypatch.setattr(analysis, "MAX_IMAGE_VALUES", 40_000)
     assert analysis.image(y, 16000, settings).data.size > 0
+
+
+def test_the_page_can_ask_for_many_things_while_the_program_is_busy():
+    """Windows refuses a connection there is no room for, and the page has no answer."""
+    server = LocalServer(None, 0)               # it takes none of them, not being started
+    asking = []
+    try:
+        for _ in range(16):
+            asking.append(socket.create_connection(server.server_address, timeout=1))
+    finally:
+        for connection in asking:
+            connection.close()
+        server.server_close()
 
 
 def test_a_port_a_browser_will_not_load_from_is_given_back(monkeypatch):

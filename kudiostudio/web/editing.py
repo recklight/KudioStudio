@@ -11,7 +11,7 @@ from __future__ import annotations
 import base64
 import logging
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 from kudiostudio.web.commands import command
 from kudiostudio.web.options import subtype_for
@@ -121,6 +121,10 @@ class Editing:
             return f"{Path(s.name or 'markers').stem}.txt"
         raise ValueError(f"no suggestion for {kind!r}")
 
+    def _subtype_for(self, path) -> Tuple[str, str]:
+        origin = self.session.origin
+        return subtype_for(path, self.studio.options["bit_depth"], origin and origin.subtype)
+
     def _save_target(self, path: str, replace: bool):
         """``(path, None)`` to write to, or ``(None, answer)`` when it is not
         written yet: a name without a suffix gets .wav, one in a format Save
@@ -144,6 +148,47 @@ class Editing:
         return target, None
 
     @command
+    def save(self) -> Dict:
+        """Write the clip to the file it was saved in last. ``save_as`` in the answer has the
+        page ask where to: it is not saved anywhere yet, and the recording it was opened
+        from is not written over by pressing two keys."""
+        s = self.session
+        if s.has_audio and s.path is not None:
+            if s.in_its_file:
+                if not self._save_markers():
+                    self.studio.say("Nothing has changed since it was opened or last saved.")
+                return self._done()
+            if s.saved:
+                return self.save_as(str(s.path), replace=True)
+        return {**self._done(), "save_as": s.has_audio}
+
+    def _save_markers(self, said: str = "") -> bool:
+        """Write the markers beside the clip when the file there has others, and
+        say so after *said*, what became of the audio. False when there was
+        nothing to write. A file that cannot be read is left as it is: it may
+        be somebody's work with a comma missing."""
+        s = self.session
+        sidecar = s.sidecar_path(s.path).name
+        front = f"{said} · " if said else ""
+        try:
+            if not s.sidecar_differs():
+                return False
+        except Exception as e:  # noqa: BLE001
+            log.warning("could not read %s: %s", sidecar, e)
+            if s.markers:
+                self.studio.say(f"{front}The markers are not saved: {sidecar} cannot be read, and "
+                                f"was left as it is. Save under Markers writes over it.", warn=True)
+            return bool(s.markers)
+        try:
+            s.save_markers()
+        except Exception as e:  # noqa: BLE001
+            self.studio.say(f"{front}The markers are not saved: {type(e).__name__}: {e}", warn=True)
+            return True
+        if said:
+            self.studio.say(f"{front}{len(s.markers)} marker(s) in {sidecar}")
+        return True
+
+    @command
     def save_as(self, path: str, replace: bool = False) -> Dict:
         if not self.session.has_audio:
             self.studio.say("Nothing to save.")
@@ -152,7 +197,7 @@ class Editing:
         if target is None:
             return answer
         target = target.resolve()
-        subtype, note = subtype_for(target, self.studio.options["bit_depth"])
+        subtype, note = self._subtype_for(target)
         try:
             self.session.save(target, subtype=subtype)
         except Exception as e:  # noqa: BLE001 - reported to the person
@@ -160,6 +205,7 @@ class Editing:
             return self._done()
         if note:
             self.studio.say(note)
+        self._save_markers(note or f"Saved {target.name}")
         self.studio.remember_file(str(target))
         # the clip goes by the new file now, so the Files list has it, marked
         # as the open one, as it would be had the file been opened
@@ -178,7 +224,7 @@ class Editing:
         target, answer = self._save_target(path, replace)
         if target is None:
             return answer
-        subtype, note = subtype_for(target, self.studio.options["bit_depth"])
+        subtype, note = self._subtype_for(target)
         try:
             self.session.save_selection(target, subtype=subtype)
         except Exception as e:  # noqa: BLE001
@@ -204,8 +250,8 @@ class Editing:
         path = Path(path)
         stem = Path(s.name or "audio").stem
         try:
-            path.write_text(s.edit_script(f"{stem}_edited.wav",
-                                          subtype=self.studio.options["bit_depth"]),
+            out = f"{stem}_edited.wav"
+            path.write_text(s.edit_script(out, subtype=self._subtype_for(out)[0]),
                             encoding="utf-8")
         except Exception as e:  # noqa: BLE001
             self.studio.say(f"Export failed — {type(e).__name__}: {e}")

@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kudiostudio"
 dynamic = ["version"]
-description = "A desktop workbench for the Kudio audio toolkit — inspect, edit, synthesize and measure audio."
+description = "Checks a folder of recordings: which ones have a problem, and at what second. Opens one to look at, edit and measure."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE.txt"]
 authors = [{ name = "RL" }]
-keywords = ["audio", "gui", "pywebview", "spectrogram", "speech-enhancement", "dsp"]
+keywords = ["audio", "recordings", "quality-control", "clipping", "dropouts", "gui", "spectrogram", "speech-enhancement", "dsp"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
@@ -29,9 +29,10 @@ dependencies = [
     # kudio 5 computes the mel view, the pitch track and the resampling
     # itself and records through sounddevice alone, and mel_band_hz labels the
     # mel axis. [audio] brings sounddevice: playback and both kinds of take.
-    # 5.0.0 brings any rate up to 192 kHz to find the true peak of an opened
-    # file, 6 GiB for a 2 MB one at 250 Hz; 5.0.1 stops at 48 times
-    "kudio[viz,audio]>=5.0.1",
+    # 5.3 finds the gaps and seams for the checks of recordings, and tells how
+    # much of a file is missing: before it, an MP3 that was cut came out as
+    # long as its header says
+    "kudio[viz,audio]>=5.3.0",
     # the window: a page served from this process, shown in the system's own
     # web view (WebView2 on Windows, WebKit on macOS). Where pywebview finds
     # no web view to draw with, the page opens in the default browser instead
@@ -49,10 +50,10 @@ dependencies = [
 # empty: sounddevice comes with kudio[audio] in the core dependencies, and
 # pip install "kudiostudio[audio]" installs KudioStudio as it is
 audio = []
-eval = ["kudio[eval]>=5.0.1"]
+eval = ["kudio[eval]>=5.3.0"]
 # DNSMOS in the Metrics panel. The weights are NOT bundled -- see
 # kudio.find_dnsmos_model for where to get them.
-dnsmos = ["kudio[dnsmos]>=5.0.1"]
+dnsmos = ["kudio[dnsmos]>=5.3.0"]
 # learned models in the Enhance and Compare panels; pulls in PyTorch, hence
 # optional. 2.0 publishes weights the panels take by name (gtcrn-vbd16k)
 enhance = ["kudioenhance>=2.0"]

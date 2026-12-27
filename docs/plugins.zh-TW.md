@@ -1,7 +1,7 @@
 # 撰寫面板
 
-不適合放進 KudioStudio 本身的工具，可以放在你自己的套件裡，照樣出現在工具列上，排在內建工具下方的
-分隔線之後。它的做法與這裡每個面板相同，分成兩半：一個 Python 類別，提供頁面呼叫的指令；
+不適合放進 KudioStudio 本身的工具，可以放在你自己的套件裡，照樣出現在工具列上，排在內建工具後面，
+中間隔一條線。它的做法與這裡每個面板相同，分成兩半：一個 Python 類別，提供頁面呼叫的指令；
 一個頁面模組，畫出控制項並呼叫那些指令。兩者用的都是內建面板用的那些元件，所以來自其他套件的面板，
 看起來、用起來都和我寫的一樣。
 
@@ -20,6 +20,7 @@
 - 它的 `icon_svg` 無法解析成 SVG、沒有配上 `icon` 名稱，或用了內建圖示的名稱；
 - 它的建構子拋出例外；
 - 它沒有 `id`，或它的 `id` 已經在工具列上：另一個外掛的，或內建工具的，包括 `inspect`；
+- 它沒有寫 `script`；
 - 它的 `id` 是 `markers` 或 `options`，這是視窗本身標記指令與設定指令用的名稱。
 
 視窗開啟時，狀態列會以警示色逐一指出被略過的外掛與錯誤：
@@ -186,9 +187,10 @@ numpy 純量、numpy 陣列與 `Path` 會在途中轉換。指令拋出例外時
 `on_failed` 收到一行錯誤訊息，兩者都在鎖之內執行，在那裡讀取與修改工作階段都是安全的。
 沒有 `on_failed` 時，錯誤會顯示在狀態列。
 
-工作執行時，狀態列最左邊的小圓點會變成琥珀色，工作的標籤則出現在狀態列右端、版本號碼前面。
+工作執行時，狀態列最左邊的小圓點會變成一個圈，工作的標籤則出現在狀態列右端、版本號碼前面。
 每個面板一次只有一個工作。
-工作無法中途停止，因為 kudio 的呼叫沒有可以停下的地方，所以結束程式時會等它做完。
+工作無法中途停止，因為 kudio 的呼叫沒有可以停下的地方，所以結束程式時會等它做完。工作裡有自己的
+迴圈、停得下來的話，就寫下面的 `stop_job`。
 耗時較長的工作，可以用 `self.studio.jobs.progress(self.id, text)` 把目前進度送到頁面模組的
 `progress` hook。
 
@@ -204,6 +206,10 @@ numpy 純量、numpy 陣列與 `Path` 會在途中轉換。指令拋出例外時
 `cancel_preview()`
 :   有其他東西接手了播放。給用 `self.studio.start_preview(self.id, y, sr)` 試聽音訊的面板用，
     試聽會一直循環到這時候。
+
+`stop_job()`
+:   視窗要關了，正在等這個面板的工作。停得下來就在這裡叫它停，並回傳 `True`；沒有寫的話是 `False`，
+    視窗會等它做完。
 
 `shutdown()`
 :   視窗正在關閉；面板開著的裝置要在這裡放掉。
@@ -274,14 +280,14 @@ export async function mount(root, ctx) {
 | `state()` | 視窗最新的狀態 |
 | `status(text, warn)` | 從頁面本身在狀態列寫一行 |
 | `view` | 蓋在圖上的一層，見下文 |
-| `dialogs` | 視窗的提示框：`ask`、`askNumber`、`confirm` 與 `choosePath`，以及 `confirmReplace({ title, submit })`，也就是有東西要取代目前開啟的音訊之前，視窗會問的那個問題；`state().unsaved` 為 true 時就先問它。`confirmRevert(state())` 是還原為原始音訊之前的那一個；呼叫 `window("revert")` 之前先問它，指令本身不會問。兩個的焦點都在「取消」 |
+| `dialogs` | 視窗的提示框：`ask`、`askNumber`、`confirm` 與 `choosePath`，以及 `confirmReplace({ title, submit })`，也就是有東西要取代目前開啟的音訊之前，視窗會問的那個問題；`state().would_lose` 為 true 時就先問它，焦點在「取消」。還原為原始音訊是一步可以復原的編輯，不用問，所以 `confirmRevert(state())` 一律回 `true` |
 | `id` | 面板的 `id` |
 
 `mount` 回傳它要被呼叫的 hook，以下任選：
 
 | Hook | 傳入的內容 |
 |---|---|
-| `state(s)` | 視窗狀態有變化時的新狀態：`has_audio`、`sr`、`duration`、`selection`、`playing`、`busy`（有工作在執行的面板 id）、`unsaved`（目前的音訊有任何檔案都沒保存的內容）、`language` 等等 |
+| `state(s)` | 視窗狀態有變化時的新狀態：`has_audio`、`sr`、`duration`、`selection`、`playing`、`busy`（有工作在執行的面板 id）、`unsaved`（目前的音訊有任何檔案都沒保存的內容）、`would_lose`（換掉音訊會失去那些內容，或剛被還原拿掉的編輯）、`language` 等等 |
 | `event(e)` | 這個面板的 Python 那一半所送出的東西 |
 | `busy(on, label)` | 這個面板的工作開始與結束 |
 | `progress(text)` | 來自 `jobs.progress` 的一行 |
@@ -303,7 +309,7 @@ export async function mount(root, ctx) {
 | `path({ kind, title, types, placeholder, onChange })` | 路徑欄加上「瀏覽…」，透過視窗自己的對話框。`kind` 是 `open`、`open_many`、`save` 或 `folder` |
 | `button(text, { primary, toggle, tip, onClick })` | 按鈕 |
 | `buttons(...items)` | 一排按鈕 |
-| `callText()` | 以呼叫的顏色顯示 kudio 呼叫；設定 `.text` |
+| `callText()` | 以呼叫的顏色顯示 kudio 呼叫；設定 `.text`，或把要等的回答交給 `.ask(promise)`。回答不一定照順序到，`ask` 顯示的是最後問的那一個 |
 | `hint(text)` | 小字說明 |
 | `readout(text)` | 一行結果；`.show(text, tone)`，tone 可用 `"warn"` 或 `"ok"` |
 | `table(columns, { numeric })` | 表格；`.setRows(rows, classes)` |
@@ -315,6 +321,16 @@ export async function mount(root, ctx) {
 `ctx.view.show(title, node, { onClose })` 把 `node` 放上去，`ctx.view.hide()` 把它拿掉，
 `ctx.view.open` 則說明目前是不是這個面板佔著它。同一時間只有一個面板能佔用這個檢視，
 切到別的工具時它仍會留著。按它的關閉按鈕會把圖還回來，並呼叫 `onClose`。
+
+#### 字型與顏色 {#fonts-and-colours}
+
+一般的元素會跟著視窗的樣子。自己寫樣式表時，可以用名稱取用視窗的字型：`var(--font-ui)` 是介面，
+`var(--font-mono)` 是數字與時間，`var(--font-code)` 是 kudio 呼叫。`--font-mono` 就是設定裡
+「數字字型」改的那一個，預設不是等寬字型；要讓數字對齊，加上 `font-variant-numeric: tabular-nums`，
+`mono` 這個 class 也會一起設好。需要每個字都對齊的文字，用 `--font-code`。顏色也請用變數，例如
+`var(--text)`、`var(--hint)`、`var(--border)`、`var(--warn)`、`var(--ok)`：直接寫死的顏色，
+在淺色和深色兩種外觀裡只會有一種看起來是對的。主要按鈕外圈的光是 `var(--glow)`，給 `box-shadow` 用，
+深色才有，淺色時是 `none`。
 
 ### 圖示與翻譯 {#icon-and-translations}
 
@@ -328,6 +344,19 @@ export async function mount(root, ctx) {
 以它的範本為鍵，值的位置寫 `{}`，所以 `"Measured {} window(s)."` 涵蓋所有數量；翻譯需要調換值的
 順序時，就為它們編號，例如 `{1}` 寫在 `{0}` 前面。頁面上的標籤與狀態列的訊息查的是同一張表。
 沒有翻譯的字串以英文顯示；KudioStudio 自己的翻譯表已經有的字串，則以它的翻譯為準。
+
+## 為 2.4 寫的面板 {#a-panel-written-for-24}
+
+2.5 有幾個面板會碰到的變動：
+
+- `survey.show`、`survey.sort`、`survey.export` 拿掉了。在頁面模組裡，
+  `ctx.window("survey.rows", [which, column, descending])` 取得最近一次檢測篩選、排序過的各列，
+  `ctx.window("survey.save", [folder, outputs])` 把結果寫成檔案。
+- `survey.run` 改收一組檢測項目，格式和 `survey.describe` 回傳的 `standard` 一樣，檢查的是
+  `survey.choose` 選好的檔案。`survey.to_files` 一定要給 `paths`，`survey.describe` 回傳的欄位也和
+  2.4 不同。
+- `confirmRevert` 不再詢問，一律回 `true`。
+- `--font-mono` 是數字的字型。樣式表需要等寬字型時，改用 `--font-code`。
 
 ## 試用 {#trying-it}
 

@@ -6,6 +6,7 @@
 // the translation tables are keyed on.
 
 import { choosePath } from "./dialogs.js";
+import { baseName } from "./format.js";
 import { t } from "./i18n.js";
 
 function el(tag, className, text) {
@@ -203,7 +204,7 @@ export function path({ kind = "open", title = "", types = [], placeholder = "",
   let full = "";
   const set = (p) => {
     full = p || "";
-    input.value = full ? (readOnly ? full.split(/[\\/]/).pop() : full) : "";
+    input.value = full ? (readOnly ? baseName(full) : full) : "";
     input.title = full;
   };
   browse.addEventListener("click", async () => {
@@ -242,10 +243,23 @@ export function buttons(...items) {
   return row;
 }
 
-/** The kudio call a control set will make, in the mono call colour. */
+/** The kudio call a control set will make, as code. Not there while it is empty. */
 export function callText() {
   const code = el("code", "call-text mono");
-  return extend(code, { set text(v) { code.textContent = v; } });
+  const call = el("span");
+  code.append(el("span", "call-label", t("As code")), call);
+  code.hidden = true;
+  let asked = null;
+  return extend(code, {
+    set text(v) { asked = null; call.textContent = v; code.hidden = !v; },
+    /** Show what the promise *answer* brings, unless another was asked for since:
+     *  answers can come out of order, and the last one asked for is the one to show. */
+    async ask(answer) {
+      asked = answer;
+      const v = await answer.catch(() => "");
+      if (asked === answer) code.text = v;
+    },
+  });
 }
 
 export function hint(text) {

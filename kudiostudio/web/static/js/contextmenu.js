@@ -11,10 +11,12 @@ import { hertz } from "./format.js";
 import { menuText } from "./menus.js";
 
 let open = null;
+let back = null;             // the button that a key opened it with
 
 export function closeContextMenu() {
   open?.remove();
-  open = null;
+  back?.focus();
+  open = back = null;
 }
 
 document.addEventListener("mousedown", (e) => {
@@ -26,7 +28,8 @@ document.addEventListener("keydown", (e) => {
 for (const type of ["blur", "resize", "wheel"]) window.addEventListener(type, closeContextMenu);
 
 /** Show *items*, as the menu bar takes them ({ label, keys, run, enabled,
- *  checked } or "-"), at the pointer of event *e*. */
+ *  checked } or "-"), at the pointer of event *e*, or under the button that a click
+ *  is of: pressed with a key, it has no pointer, and the menu gets the keys. */
 export function showContextMenu(e, items) {
   closeContextMenu();
   const list = document.createElement("div");
@@ -68,11 +71,17 @@ export function showContextMenu(e, items) {
   // screen by opening up or to the left near an edge
   const zoom = parseFloat(document.documentElement.style.zoom) || 1;
   const box = list.getBoundingClientRect();
-  const left = e.clientX + box.width > window.innerWidth ? e.clientX - box.width : e.clientX;
-  const top = e.clientY + box.height > window.innerHeight
-    ? Math.max(4, window.innerHeight - box.height - 4) : e.clientY;
+  const of = e.type === "click" ? e.currentTarget.getBoundingClientRect() : null;
+  const [x, y] = of ? [of.left, of.bottom + 2] : [e.clientX, e.clientY];
+  const left = x + box.width > window.innerWidth ? x - box.width : x;
+  const top = y + box.height > window.innerHeight
+    ? Math.max(4, window.innerHeight - box.height - 4) : y;
   list.style.left = `${Math.max(4, left) / zoom}px`;
   list.style.top = `${top / zoom}px`;
+  if (of && !e.detail) {
+    back = e.currentTarget;
+    list.querySelector("button:not(:disabled)")?.focus();
+  }
 }
 
 /** The items for a right click: *at* is { which: "wave" | "spec", time,

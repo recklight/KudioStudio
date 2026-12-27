@@ -2,8 +2,15 @@
 """AudioSession: loading, editing, undo and selection arithmetic."""
 from __future__ import annotations
 
+import contextlib
+import sys
+import types
+from pathlib import Path
+
 import numpy as np
 import pytest
+
+import kudio
 
 
 def test_load_sets_audio_and_original(session, tone):
@@ -14,6 +21,26 @@ def test_load_sets_audio_and_original(session, tone):
     original = session.original()
     assert original is not None
     assert np.allclose(original[0], session.y)
+
+
+def test_the_channels_of_the_file_are_known_after_they_are_mixed(session, tmp_path, monkeypatch):
+    path = tmp_path / "take.wav"
+    kudio.save_wave(path, np.zeros((1600, 2), np.float32), 16000)
+    session.load_file(path)
+    assert session.mixed_from == 2 and session.y.ndim == 1
+    session.set_audio(session.y[:800], session.sr, undo_label="cut", keep_original=True)
+    assert session.mixed_from == 2                      # an edit does not take them apart
+    session.set_audio(np.zeros(1600, np.float32), 16000, name="recording")
+    assert session.mixed_from == 1
+    # what libsndfile does not read says it through audioread
+    ffmpeg = types.ModuleType("audioread")
+    ffmpeg.audio_open = lambda name: contextlib.nullcontext(types.SimpleNamespace(channels=6))
+    monkeypatch.setitem(sys.modules, "audioread", ffmpeg)
+    monkeypatch.setattr(kudio, "file_load", lambda *a, **k: (np.zeros(1600, np.float32), 16000))
+    path = tmp_path / "take.m4a"
+    path.write_bytes(b"\0\0\0\x20ftypM4A ")
+    session.load_file(path)
+    assert session.mixed_from == 6
 
 
 def test_edit_pushes_undo_and_keeps_original(session):
@@ -37,7 +64,84 @@ def test_revert_drops_every_edit(session):
                           undo_label="gain", keep_original=True)
     assert session.revert() is True
     assert np.allclose(session.y, before)
-    assert session.can_undo() is False
+    assert session.history == ()
+
+
+def test_undo_takes_a_revert_back(session, tmp_path):
+    """The edits, the markers and what a file holds are as they were, and the script has
+    every step again."""
+    first = session.y.copy()
+    session.set_audio(session.y * 0.5, session.sr, undo_label="gain", keep_original=True,
+                      code="y = y * 0.5")
+    session.save(tmp_path / "half.wav")
+    session.set_audio(session.y * 0.5, session.sr, undo_label="gain", keep_original=True,
+                      code="y = y * 0.5")
+    session.add_marker(0.2, label="here")
+    edited, history = session.y.copy(), session.history
+    script = session.edit_script()
+    said = []
+    session.message.connect(said.append)
+
+    session.revert()
+    assert np.array_equal(session.y, first) and not session.markers
+    assert session.undo() and np.array_equal(session.y, edited)
+    assert session.history == history and session.edit_script() == script
+    assert [m.label for m in session.markers] == ["here"] and session.has_unsaved_audio()
+    assert session.redo() and np.array_equal(session.y, first) and session.history == ()
+    session.undo()
+    # and from there on back, step by step
+    assert session.undo() and not session.has_unsaved_audio()       # half.wav holds it
+    assert session.undo() and not session.can_undo()
+    assert np.array_equal(session.y, first)
+    assert said[:3] == ["Reverted to the original audio. Undo brings the edits back.",
+                        "Undo: revert to original", "Redo: revert to original"]
+
+
+def test_what_a_revert_took_out_is_lost_with_the_clip(session, tmp_path):
+    """The audio is the file's own again, so it counts as saved. The edits are only in
+    Undo, and that goes when another file is opened."""
+    def edit():
+        session.set_audio(session.y * 0.5, session.sr, undo_label="gain", keep_original=True)
+
+    def both():
+        return session.has_unsaved_audio(), session.would_lose_audio()
+    assert both() == (False, False)
+    edit()
+    assert both() == (True, True)
+    session.revert()
+    assert both() == (False, True)
+    session.add_marker(0.5)
+    assert both() == (False, True)
+    session.undo()
+    assert both() == (True, True)
+    session.save(tmp_path / "half.wav")
+    session.revert()
+    assert both() == (False, False)                         # half.wav has them
+    session.undo()
+    edit()
+    session.undo()
+    assert both() == (False, False)                         # taken back one at a time
+    session.redo()
+    session.revert()
+    session.undo()
+    session.redo()
+    assert both() == (False, True)
+
+
+def test_a_revert_of_markers_alone_loses_no_audio(session):
+    session.add_marker(0.5)
+    assert session.revert() and not session.would_lose_audio()
+
+
+def test_a_revert_with_nothing_to_revert_is_no_step(session):
+    said = []
+    session.message.connect(said.append)
+    assert session.revert() and not session.can_undo()
+    assert said == ["This is the original audio already."]
+    # markers alone are something
+    session.add_marker(0.2)
+    session.revert()
+    assert not session.markers and session.undo() and len(session.markers) == 1
 
 
 def test_new_audio_becomes_the_new_baseline(session):
@@ -182,6 +286,21 @@ def test_compare_survives_a_length_changing_edit(session):
     assert len(session.y) == 4000
 
 
+def test_a_marker_file_is_replaced_whole_or_not_at_all(session, monkeypatch):
+    session.add_marker(0.2, label="kept")
+    path = session.save_markers()
+    before, folder = path.read_bytes(), sorted(path.parent.iterdir())
+
+    def full(to, labels):
+        Path(to).write_text('[{"start": 0.2,', encoding="utf-8")
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(kudio, "save_labels", full)
+    session.add_marker(0.7)
+    with pytest.raises(OSError):
+        session.save_markers()
+    assert path.read_bytes() == before and sorted(path.parent.iterdir()) == folder
+
+
 def test_save_round_trips(session, tmp_path):
     import kudio
     out = session.save(tmp_path / "out.wav")
@@ -217,3 +336,23 @@ def test_replacing_the_clip_loses_nothing_only_when_a_file_holds_it(tone, tmp_pa
     s.set_selection(0.0, s.duration)
     s.cut()
     assert not s.has_audio and s.has_unsaved_audio()         # Undo still has it
+
+
+def test_the_file_a_clip_goes_by_may_not_have_it(tone, tmp_path):
+    """After Save As the clip has the new file's name, and going back takes it to what only
+    the one it was opened from has. No audio is lost by that."""
+    from kudiostudio.session import AudioSession
+    s = AudioSession()
+    assert not s.in_its_file                                 # nothing open
+    s.load_file(tone)
+    assert s.in_its_file
+    s.set_audio(s.y * 0.5, s.sr, undo_label="gain", keep_original=True)
+    assert not s.in_its_file
+    s.save(tmp_path / "half.wav")
+    assert s.in_its_file
+    for back, again in ((s.revert, s.undo), (s.undo, s.redo)):
+        assert back() and s.name == "half.wav"
+        assert not s.in_its_file and not s.would_lose_audio()
+        assert again() and s.in_its_file
+    s.set_audio(np.zeros(1600, np.float32), s.sr, name="recording")
+    assert not s.in_its_file                                 # a take has no file

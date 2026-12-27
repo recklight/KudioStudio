@@ -9,6 +9,7 @@ whole number. That is what keeps the call text right: ``db=0.0`` and not
 """
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Mapping, Sequence, Tuple
 
@@ -33,6 +34,8 @@ class Param:
     #: shown instead of the number at the minimum: "random", "None"
     special: str = ""
     choices: Tuple[str, ...] = ()
+    #: what the page calls the choices, where they are no words to show
+    names: Tuple[str, ...] = ()
     #: a check box's own text, or a note's
     text: str = ""
     tip: str = ""
@@ -45,7 +48,9 @@ class Param:
 
     def as_dict(self) -> Dict[str, Any]:
         out = asdict(self)
-        out["choices"] = list(self.choices)
+        # a value, or a value and its name: the page's select takes either
+        out["choices"] = [list(c) for c in zip(self.choices, self.names)] or list(self.choices)
+        del out["names"]
         out["types"] = list(self.types)
         return out
 
@@ -54,6 +59,8 @@ class Param:
         if value is None:
             value = self.default
         if self.kind == "float":
+            if math.isnan(float(value)):        # Python's json takes NaN; no bound holds it
+                raise ValueError(f"{self.label} has to be a number")
             v = min(max(float(value), self.min), self.max)
             return round(v, self.decimals)
         if self.kind == "int":

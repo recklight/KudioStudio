@@ -234,11 +234,11 @@ const titles = [];
 ctx.dialogs = { confirmReplace: async (q) => { titles.push(q.title); return answer; } };
 mounted.event({ selection: { position: 0, can_open: true } });
 const open = made.find((el) => el.kind === "button" && el.label === "Open");
-mounted.state({ unsaved: true });
+mounted.state({ would_lose: true });
 await open.given.onClick();                     // declined
 answer = true;
 await open.given.onClick();                     // agreed
-mounted.state({ unsaved: false });
+mounted.state({ would_lose: false });
 await open.given.onClick();                     // nothing to lose, nothing asked
 console.log(JSON.stringify({ asked: titles.length,
                              opened: asked.filter(([name]) => name === "open_row").length }));

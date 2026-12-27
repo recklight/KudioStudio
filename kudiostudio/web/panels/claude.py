@@ -157,7 +157,7 @@ class ClaudePanel(WebPanel):
         if claude.key_source(self.keys)[0] == "none" and not self._models:
             # an ant profile still works without either, and a key that
             # has been tested once has listed models
-            self.report("No API key yet. Add yours in Edit → Settings…")
+            self.report("No API key yet. Add yours in File → Settings…")
             return self.info()
         facts = self._current_facts()
         version = self.studio.version

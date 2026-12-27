@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
-"""The Survey panel: audio_report and friends over a folder of takes."""
+"""What the survey measures: audio_report and friends over a folder of takes."""
 from __future__ import annotations
 
-import json
 import math
+import os
 import re
-import time
 from datetime import datetime
 from pathlib import Path
 
@@ -16,6 +15,8 @@ import soundfile as sf
 import kudio
 from kudiostudio.tools import survey
 from kudiostudio.web.studio import Prefs, Studio
+from plain_survey import run_survey
+from test_survey_page import checked
 
 SR = 16000
 
@@ -59,7 +60,7 @@ def test_a_file_the_measures_refuse_is_a_row_of_its_own(corpus, monkeypatch):
     empty = b / "part_1b.wav"
     sf.write(str(empty), np.zeros(0, dtype=np.float32), SR, subtype="FLOAT")
     files = [str(b / "part_1.wav"), str(empty), str(b / "part_2.wav"), str(b / "part_3.wav")]
-    rows = survey.run_survey(files, seams=True)
+    rows = run_survey(files, seams=True)
     assert [bool(r.error) for r in rows] == [False, True, False, False]
     assert "empty" in rows[1].error
     assert math.isnan(rows[2].join_ratio) and math.isfinite(rows[3].join_ratio)
@@ -69,13 +70,13 @@ def test_a_file_the_measures_refuse_is_a_row_of_its_own(corpus, monkeypatch):
         raise ValueError("no lines here")
 
     monkeypatch.setattr(kudio, "tonal_lines", refuses)
-    assert [r.error for r in survey.run_survey(files[:1])] == ["ValueError: no lines here"]
+    assert [r.error for r in run_survey(files[:1])] == ["ValueError: no lines here"]
 
 
 def _rows(root):
     files = sorted(str(p) for p in root.rglob("*.wav"))
     return {p.split("\\")[-1].split("/")[-1]: r
-            for p, r in zip(files, survey.run_survey(files, voice=True, seams=True))}
+            for p, r in zip(files, run_survey(files, voice=True, seams=True))}
 
 
 def test_each_file_gets_a_row_and_a_bad_one_says_why(corpus):
@@ -175,23 +176,12 @@ def test_the_scrambled_copy_keeps_the_spectrum():
 def test_the_folder_summary_counts_each_filter(corpus):
     files = sorted(str(p) for p in corpus.rglob("*.wav"))
     lines = {line["folder"].replace("\\", "/").split("/")[-1]: line
-             for line in survey.folder_summary(survey.run_survey(files))}
+             for line in survey.folder_summary(run_survey(files))}
     assert lines["a"]["files"] == 3 and lines["a"]["clipped"] == 1
     assert lines["b"]["files"] == 4 and lines["b"]["failed"] == 1
 
 
-def test_the_csv_holds_every_row(corpus, tmp_path):
-    import csv
-    files = sorted(str(p) for p in corpus.rglob("*.wav"))
-    rows = survey.run_survey(files)
-    out = tmp_path / "out.csv"
-    survey.write_csv(rows, str(out))
-    with open(out, encoding="utf-8-sig") as f:
-        read = list(csv.DictReader(f))
-    assert len(read) == len(files) and set(survey.CSV_FIELDS) == set(read[0])
-
-
-# ----------------------------------------------------------------- panel
+# ----------------------------------------------------- on the wire
 
 @pytest.fixture
 def studio(tmp_path, monkeypatch):
@@ -199,141 +189,6 @@ def studio(tmp_path, monkeypatch):
     s = Studio(prefs=Prefs(tmp_path / "window.json"), language="en")
     yield s
     s.shutdown()
-
-
-def _wait(studio, owner="survey", timeout=60):
-    end = time.time() + timeout
-    while studio.jobs.busy(owner) and time.time() < end:
-        time.sleep(0.05)
-
-
-def test_the_panel_surveys_a_folder_filters_and_fills_the_files_list(studio, corpus):
-    studio.call("survey.run", [str(corpus)])
-    _wait(studio)
-    info = studio.call("survey.describe")
-    assert info["total"] == 7 and info["counts"]["clipped"] == 1
-    assert "7 files" in info["summary"]
-    shown = studio.call("survey.show", ["clipped"])
-    assert [p.replace("\\", "/").split("/")[-1] for p in shown["paths"]] == ["hot.wav"]
-    state = studio.call("survey.to_files")
-    assert [f["name"] for f in state["files"]] == ["hot.wav"]
-    assert state["name"] == "hot.wav"
-
-
-def test_a_row_opens_its_file(studio, corpus):
-    studio.call("survey.run", [str(corpus / "a")])
-    _wait(studio)
-    shown = studio.call("survey.describe")["paths"]
-    state = studio.call("survey.open_path", [shown[1]])
-    assert state["name"] == "hot.wav" and state["path"] in [f["path"] for f in state["files"]]
-
-
-def test_opening_a_take_asks_before_audio_is_lost(studio, corpus):
-    """The table, the timeline and the button that fills the Files list each
-    put another file in the window as File → Open does, so they ask the same
-    question when the clip holds something no file does."""
-    from test_batch import mount_page
-    studio.call("survey.run", [str(corpus / "a")])
-    _wait(studio)
-    info = studio.call("survey.describe")
-    line = studio.call("survey.timeline", ["RMS", "modified", ""])
-    seen = mount_page("js/panels/survey.js", info, """
-// what the table and the chart touch beyond the stand-ins
-Object.assign(Fake.prototype, {
-  setRows(rows) { this.children = rows.map(() => new Fake("tr")); }, setSorted() {},
-  row(label, control) { this.rows[label] = control; return { previousElementSibling: {} }; },
-  setAttribute(name, value) { (this.attributes ??= {})[name] = value; },
-  getBoundingClientRect: () => ({ left: 0, top: 0, width: 900, height: 400 }),
-});
-Object.defineProperty(Fake.prototype, "style",
-                      { get() { return { setProperty() {} }; }, set() {} });
-document.createElementNS = (_, tag) => new Fake(tag);
-const settle = () => new Promise((done) => setTimeout(done, 0));
-
-let answer;
-let titles = 0;
-ctx.dialogs = { confirmReplace: async () => { titles += 1; return answer; } };
-const answered = ctx.call;
-ctx.call = async (name, args) => (name === "timeline" ? line : answered(name, args));
-const button = (label) => made.find((el) => el.kind === "button" && el.label === label);
-
-button("Show the table").given.onClick();
-const secondRow = made.filter((el) => el.kind === "tr")[1];
-await button("Timeline").given.onClick();
-const svg = made.find((el) => el.kind === "svg");
-const dot = made.find((el) => el.kind === "circle").attributes;
-const at = { clientX: dot.cx, clientY: dot.cy, button: 0 };
-const ways = {
-  row: () => secondRow.on.click(),
-  dot: () => { svg.on.pointerdown(at); svg.on.pointerup(at); },
-  list: () => button("Put these in the Files list").given.onClick(),
-};
-const out = {};
-for (const [way, go] of Object.entries(ways)) {
-  out[way] = [];
-  for (const [unsaved, reply] of [[true, false], [true, true], [false, false]]) {
-    mounted.state({ unsaved });
-    answer = reply;
-    titles = asked.length = 0;
-    go();
-    await settle();
-    out[way].push([titles, asked.map(([name, args]) => [name, ...(args ?? [])])]);
-  }
-}
-console.log(JSON.stringify(out));
-""".replace("name === \"timeline\" ? line", f'name === "timeline" ? {json.dumps(line)}'))
-    first_in_time = line["series"][0]["paths"][0]
-    for way, opened in {"row": ["open_path", info["paths"][1]],
-                        "dot": ["open_path", first_in_time], "list": ["to_files"]}.items():
-        assert seen[way] == [[1, []], [1, [opened]], [0, [opened]]], way
-
-
-def test_the_files_list_is_surveyed_when_no_folder_is_named(studio, corpus):
-    studio.call("open_files", [[str(corpus / "a" / "clean.wav")]])
-    studio.call("survey.run", [""])
-    _wait(studio)
-    assert studio.call("survey.describe")["total"] == 1
-
-
-def test_the_export_writes_the_rows_and_a_line_per_folder(studio, corpus, tmp_path):
-    studio.call("survey.run", [str(corpus)])
-    _wait(studio)
-    out = studio.call("survey.export", [str(tmp_path / "report")])
-    assert out["written"] and out["path"].endswith("report.csv")
-    assert (tmp_path / "report_folders.csv").is_file()
-
-
-def _names(paths):
-    return [p.replace("\\", "/").split("/")[-1] for p in paths]
-
-
-def test_the_table_sorts_by_a_column_and_turns_round_on_a_second_click(studio, corpus):
-    studio.call("survey.run", [str(corpus)])
-    _wait(studio)
-    # Seconds: 3, 3, 3 in a, 2, 2, 2.0063 in b; the broken file last either way
-    first = studio.call("survey.sort", [2])
-    assert first["sort"] == [2, True]
-    seconds = [float(r[2]) for r in first["rows"][:-1]]
-    assert seconds == sorted(seconds, reverse=True)
-    assert _names(first["paths"])[-1] == "broken.wav"
-    second = studio.call("survey.sort", [2])
-    assert second["sort"] == [2, False]
-    assert [float(r[2]) for r in second["rows"][:-1]] == sorted(seconds)
-    assert _names(second["paths"])[-1] == "broken.wav"
-    # the names A to Z on the first click
-    by_name = studio.call("survey.sort", [0])
-    assert by_name["sort"] == [0, False]
-    assert _names(by_name["paths"])[:3] == ["clean.wav", "hot.wav", "hum.wav"]
-
-
-def test_a_sorted_row_opens_the_file_it_shows_and_the_list_keeps_the_order(studio, corpus):
-    studio.call("survey.run", [str(corpus / "a")])
-    _wait(studio)
-    shown = studio.call("survey.sort", [4])          # Clipped, largest first
-    assert _names(shown["paths"])[0] == "hot.wav"
-    assert studio.call("survey.open_path", [shown["paths"][0]])["name"] == "hot.wav"
-    state = studio.call("survey.to_files")
-    assert [f["name"] for f in state["files"]] == _names(shown["paths"])
 
 
 def test_rows_with_nothing_in_a_column_go_last():
@@ -366,10 +221,10 @@ def _tone_folders(root):
 
 
 def test_a_folder_spectrum_shows_what_its_takes_hold(tmp_path):
-    rows = survey.run_survey(_tone_folders(tmp_path), lines=False, seams=False)
+    rows = run_survey(_tone_folders(tmp_path), lines=False, seams=False)
     for statistic in ("mean", "median"):
         found = {Path(f.folder).name: f for f in survey.folder_spectra(rows, statistic)}
-        assert set(found) == {"hi", "lo"} and found["hi"].files == 3
+        assert set(found) == {"hi", "lo"} and len(found["hi"].paths) == 3
         bin_3k = int(round(3000 / (SR / survey.SPECTRUM_SIZE)))
         lift = found["hi"].db[bin_3k] - found["lo"].db[bin_3k]
         assert lift > 30
@@ -389,7 +244,7 @@ def test_a_folder_spectrum_shows_what_its_takes_hold(tmp_path):
 
 
 def test_the_band_level_of_the_whole_band_is_the_rms_level(tmp_path):
-    rows = survey.run_survey(_tone_folders(tmp_path), lines=False, seams=False)
+    rows = run_survey(_tone_folders(tmp_path), lines=False, seams=False)
     for row in rows:
         assert survey.band_level(row, 0, 0) == pytest.approx(row.rms_dbfs, abs=0.2)
     hot = next(r for r in rows if r.path.endswith(str(Path("hi") / "take_0.wav")))
@@ -457,13 +312,32 @@ def test_the_timeline_takes_a_pattern_or_the_time_the_file_was_written(tmp_path)
         survey.timeline([row], pattern="(")
 
 
-def test_the_panel_draws_the_folder_spectra_and_the_timeline(studio, tmp_path):
-    files = _tone_folders(tmp_path)
-    studio.call("open_files", [files])
-    studio.call("survey.run", [""])
-    _wait(studio)
+@pytest.mark.parametrize("modified", [-1e6, 1e12, math.nan])
+def test_a_file_time_that_is_no_date_leaves_a_blank(modified):
+    """A recorder without a clock. Windows has no date before 1970, and nothing has one
+    in the year 33658."""
+    good, odd = _take(), _take()
+    good.modified, odd.modified = datetime(2026, 11, 11, 14, 31, 13).timestamp(), modified
+    assert survey.CSV_FIELDS[-2:] == ("rms_dbfs", "modified")
+    assert survey.csv_line(good)[-2:] == [-20.0, "2026-11-11T14:31:13"]
+    written = survey.csv_line(odd)[-1]
+    line = survey.timeline([odd, good], clock="modified")
+    if modified != -1e6 or os.name == "nt":
+        assert written == ""
+        assert line.untimed == 1 and len(line.series[0]["x"]) == 1
+    else:
+        assert written.startswith("1969-12-") and line.untimed == 0
+
+
+def test_the_page_draws_the_folder_spectra_and_the_timeline(studio, tmp_path):
+    for name in ("spectra", "timeline"):
+        with pytest.raises(ValueError, match="nothing was checked"):
+            studio.call(f"survey.{name}")
+    _tone_folders(tmp_path)
+    checked(studio, tmp_path)
     got = studio.call("survey.spectra", ["mean", ""])
     assert len(got["series"]) == 2 and got["unit"] == "dB re full scale per Hz"
+    assert len(got["paths"]) == 6
     assert all(v is None or math.isfinite(v) for s in got["series"] for v in s["y"])
     less = studio.call("survey.spectra", ["mean", got["keys"][1]])
     assert len(less["series"]) == 1 and less["unit"] == "dB"
@@ -476,33 +350,39 @@ def test_the_panel_draws_the_folder_spectra_and_the_timeline(studio, tmp_path):
     assert line["summary"].startswith("6 takes on the clock")
     assert studio.call("survey.timeline", ["RMS", "name", ""])["summary"] == (
         "0 takes on the clock, no gap; 6 without a time.")
-    state = studio.call("survey.open_path", [line["series"][0]["paths"][0]])
-    assert state["path"] == line["series"][0]["paths"][0]
-    with pytest.raises(ValueError):
-        studio.call("survey.open_path", [str(tmp_path / "elsewhere.wav")])
+    # the shortest that has one is a segment of SPECTRUM_SIZE samples
+    short = tmp_path / "short" / "blip.wav"
+    short.parent.mkdir()
+    sf.write(str(short), np.zeros(survey.SPECTRUM_SIZE - 1, np.float32), SR)
+    checked(studio, short)
+    assert studio.call("survey.spectra") == {
+        "series": [], "keys": [], "names": [], "paths": [], "note": "No file is long enough for a spectrum."}
 
 
 # ------------------------------------------------------------- the detectors
 
-def test_silero_is_offered_only_where_it_is_installed(studio, monkeypatch):
-    monkeypatch.setattr(survey, "silero_available", lambda: False)
-    assert studio.call("survey.describe")["detectors"] == [["kudio", "kudio.speech_ratio"]]
-    with pytest.raises(ValueError, match="no voice detector 'silero'"):
-        studio.call("survey.run", ["", 3, True, True, False, "silero"])
-    monkeypatch.setattr(survey, "silero_available", lambda: True)
-    assert [d for d, _ in studio.call("survey.describe")["detectors"]] == ["kudio", "silero"]
+def test_a_detector_that_there_is_not_is_refused():
     with pytest.raises(ValueError, match="no voice detector"):
         survey.voice_share(_voice(), SR, "webrtc")
 
 
-def test_the_rises_and_falls_filter_is_the_share_over_the_copy(corpus, tmp_path):
+def test_the_rises_and_falls_filter_is_the_share_over_the_copy():
     rows = [survey.SurveyRow(path="a", folder="f", voice=0.40, voice_control=0.05),
             survey.SurveyRow(path="b", folder="f", voice=0.12, voice_control=0.05)]
     assert [survey.matches(r, "rises and falls") for r in rows] == [True, False]
-    out = tmp_path / "folders.csv"
-    survey.write_summary(rows, str(out))
-    head = out.read_text(encoding="utf-8-sig").splitlines()[0].split(",")
-    assert "rises and falls" in head and "voice" not in head
+    assert survey.folder_summary(rows)[0]["rises and falls"] == 1
+
+
+def test_the_way_to_16_khz_is_exact_and_its_filter_stays_small():
+    """The filter has 20 taps for each step up or down. A rate with nothing in
+    common with 16 kHz, as in a damaged header, would take millions of steps."""
+    for sr in (8000, 11025, 16000, 22050, 32000, 44100, 48000, 96000, 192000, 384000):
+        up, down = survey.silero_steps(sr)
+        assert up * sr == down * survey.SILERO_RATE
+    for sr in (1009, 999_983, 1_999_993):
+        up, down = survey.silero_steps(sr)
+        assert max(up, down) <= 100_000
+        assert up / down * sr == pytest.approx(survey.SILERO_RATE, rel=1e-5)
 
 
 @pytest.mark.skipif(not survey.silero_available(), reason="silero-vad is not installed")

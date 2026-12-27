@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
+import shutil
+import subprocess
 import sys
 import types
 from importlib import metadata
@@ -16,7 +19,7 @@ from kudiostudio import i18n, plugins, shapes
 from kudiostudio.web.commands import command
 from kudiostudio.web.panels import ORDER, PANEL_CLASSES
 from kudiostudio.web.panels.base import WebPanel
-from kudiostudio.web.server import LocalServer
+from kudiostudio.web.server import STATIC, LocalServer
 from kudiostudio.web.studio import Prefs, Studio
 
 MODULE = "kudiostudio_test_web_plugin"
@@ -45,6 +48,12 @@ class Unbuildable(WebPanel):
 class Squatter(WebPanel):
     """Wants a built-in tool's place."""
     id = "effects"
+
+
+class Scriptless(WebPanel):
+    """Has commands, and no page module to call them."""
+    id = "scriptless"
+    title = "Scriptless"
 
 
 class Inspector(WebPanel):
@@ -102,8 +111,8 @@ def plugin(tmp_path, monkeypatch):
     (tmp_path / "secret.txt").write_text("not for the page", encoding="utf-8")
     monkeypatch.setattr(NotesPanel, "static_dir", static)
     module = types.ModuleType(MODULE)
-    for target in (NotesPanel, Unbuildable, Squatter, Inspector, MarkerTaker, SettingsTaker,
-                   Lookalike, not_a_panel):
+    for target in (NotesPanel, Unbuildable, Squatter, Scriptless, Inspector, MarkerTaker,
+                   SettingsTaker, Lookalike, not_a_panel):
         setattr(module, target.__name__, target)
     monkeypatch.setitem(sys.modules, MODULE, module)
     monkeypatch.delenv(plugins.DISABLE_ENV, raising=False)
@@ -232,6 +241,17 @@ def test_a_plugin_that_cannot_be_built_is_left_out_and_named(plugin, monkeypatch
     assert studio.panel("effects").__class__.__name__ == "EffectsPanel"
 
 
+def test_a_plugin_without_a_page_module_is_left_out_and_named(plugin, monkeypatch, studio_with):
+    """It has no place on the rail then, and nothing would say where it went."""
+    entry_points(monkeypatch, half="Scriptless", notes="NotesPanel")
+    studio = studio_with()
+    assert [e["id"] for e in studio.call("rail") if e.get("extra")] == ["notes"]
+    assert studio.call("about")["left_out"] == [
+        "Plugin half was left out — ValueError: it has no script, the module that draws it"]
+    assert studio_with("zh_TW").call("about")["left_out"] == [
+        "外掛 half 未載入 — ValueError: 沒有寫 script，也就是畫面板的那個模組"]
+
+
 def test_a_plugin_with_the_id_of_inspect_is_left_out_and_named(plugin, monkeypatch,
                                                                studio_with):
     """Inspect has no panel object, so it is not among the ids already
@@ -270,6 +290,79 @@ def test_a_plugin_with_the_id_of_the_settings_commands_is_left_out(plugin, monke
     assert studio.call("about")["left_out"] == [
         "Plugin taker was left out — ValueError: its id 'options' names the window's own "
         "commands"]
+
+
+def test_a_call_on_the_page_is_labelled_and_not_there_while_it_is_empty():
+    """What a plugin's page does with it is set `.text`; the words in front
+    stay, and an empty one leaves no line across the panel."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    ui = (STATIC / "js" / "ui.js").as_uri()
+    done = subprocess.run([node, "--input-type=module"], check=False, capture_output=True,
+                          text=True, encoding="utf-8", input=f"""
+globalThis.document = {{ querySelector: () => ({{ content: "" }}),
+  createElement: () => ({{ parts: [], textContent: "",
+                          append(...parts) {{ this.parts.push(...parts); }} }}) }};
+const {{ callText }} = await import({json.dumps(ui)});
+const seen = [];
+const call = callText();
+for (const text of [null, "kudio.gain(y, db=6)", "kudio.gain(y, db=3)", ""]) {{
+  if (text !== null) call.text = text;
+  seen.push([call.hidden, call.parts.map((part) => part.textContent)]);
+}}
+console.log(JSON.stringify([call.className, seen]));
+""")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == ["call-text mono", [
+        [True, ["As code", ""]], [False, ["As code", "kudio.gain(y, db=6)"]],
+        [False, ["As code", "kudio.gain(y, db=3)"]], [True, ["As code", ""]]]]
+
+
+def test_a_call_on_the_page_is_the_one_asked_for_last():
+    """The window answers each question on a thread of its own, so of two asked close
+    together the second can be answered first. The line is there to be copied: left with
+    the first one's answer it has numbers that are not in the boxes above it."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    ui = (STATIC / "js" / "ui.js").as_uri()
+    done = subprocess.run([node, "--input-type=module"], check=False, capture_output=True,
+                          text=True, encoding="utf-8", input=f"""
+globalThis.document = {{ querySelector: () => ({{ content: "" }}),
+  createElement: () => ({{ parts: [], textContent: "",
+                          append(...parts) {{ this.parts.push(...parts); }} }}) }};
+const {{ callText }} = await import({json.dumps(ui)});
+const call = callText(), seen = [];
+const shown = () => seen.push(call.hidden ? null : call.parts[1].textContent);
+const later = () => {{ const it = {{}}; it.there = new Promise((yes, no) => {{ it.yes = yes; it.no = no; }}); return it; }};
+const ask = () => {{ const it = later(); it.done = call.ask(it.there); return it; }};
+
+let first = ask(), second = ask();
+second.yes("fmax=1800"); await second.done; shown();
+first.yes("fmax=400"); await first.done; shown();             // it comes too late
+
+first = ask(); second = ask();
+second.yes("fmax=900"); await second.done;
+first.no(new Error("gone")); await first.done; shown();       // and so does its failure
+
+const last = ask();
+last.no(new Error("gone")); await last.done; shown();         // better none than an old one
+
+const over = ask();
+call.text = "set by hand"; over.yes("fmax=200"); await over.done; shown();
+console.log(JSON.stringify(seen));
+""")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == ["fmax=1800", "fmax=1800", "fmax=900", None, "set by hand"]
+
+
+def test_no_panel_fills_its_call_in_by_itself():
+    """A panel that waited for the answer and set `.text` could show an old one."""
+    asked = [(page.stem, before) for page in sorted((STATIC / "js" / "panels").glob("*.js"))
+             for before in re.findall(r'(\S*)ctx\.call\(\s*"call_text"',
+                                      page.read_text(encoding="utf-8"))]
+    assert {before for _, before in asked} == {"call.ask("}, asked
 
 
 def test_a_built_in_icon_cannot_be_redrawn():

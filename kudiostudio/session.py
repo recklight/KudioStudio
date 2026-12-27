@@ -18,11 +18,13 @@ import logging
 import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
 import kudio
+import soundfile as sf
+
 from kudiostudio import __version__
 from kudiostudio.events import Signal
 
@@ -108,6 +110,17 @@ class _Origin:
     #: size and modification time as read: a cheap first look at whether the
     #: file has changed since, before reading it all again to be sure
     stat: Optional[Tuple[int, int]] = field(default=None, compare=False)
+    #: how the file holds its samples, "PCM_24" say; Save As goes by it
+    subtype: Optional[str] = field(default=None, compare=False)
+    #: how many channels of the file are averaged into the one held here
+    channels: int = field(default=1, compare=False)
+
+
+#: the audio at one point of its history, for undo and redo: the samples, their rate,
+#: what the edit is called, the markers, and the steps up to there. The markers and the
+#: steps are kept whole: an edit moves markers in ways that cannot be worked out
+#: backwards, and a revert drops every step at once
+_Moment = Tuple[np.ndarray, int, str, Tuple[Marker, ...], Tuple[EditStep, ...]]
 
 
 @dataclass(frozen=True, eq=False)
@@ -173,11 +186,13 @@ def _resolved(path) -> str:
     return os.path.normcase(str(Path(path).resolve()))
 
 
-def file_digest(path) -> str:
-    """The SHA-256 of the file at *path*, read in blocks."""
+def file_digest(path, each: Callable[[], None] = lambda: None) -> str:
+    """The SHA-256 of the file at *path*, read in blocks; *each* is called
+    before every one, and can raise to stop."""
     digest = hashlib.sha256()
     with open(path, "rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
+            each()
             digest.update(block)
     return digest.hexdigest()
 
@@ -188,6 +203,25 @@ def _stat(path) -> Optional[Tuple[int, int]]:
     except OSError:
         return None
     return st.st_size, st.st_mtime_ns
+
+
+def _header(path) -> Tuple[Optional[str], int]:
+    """How the file at *path* holds its samples, by libsndfile's name for it, and its
+    channels. What libsndfile does not read, an M4A say, has no such name, and audioread
+    has the channels from ffmpeg without decoding it again: `kudio.audio_info` does decode
+    a WebM that does not say how long it is."""
+    try:
+        info = sf.info(str(path))
+        return info.subtype, info.channels
+    except RuntimeError:
+        pass
+    try:
+        import audioread
+        with audioread.audio_open(str(path)) as file:
+            return None, int(file.channels)
+    except Exception as e:                                  # noqa: BLE001
+        log.debug("no channel count for %s: %s", path, e)
+        return None, 1
 
 
 #: The function the script checks its sources with -- `file_digest`, written
@@ -234,6 +268,7 @@ class AudioSession:
     #: the marker list changed (added, removed, moved by an edit, undone)
     markers_changed = Signal()
     #: human-readable note for the status bar
+    #: a sentence for the status bar, and True after it when it is a warning
     message = Signal(str)
 
     def __init__(self):
@@ -241,10 +276,9 @@ class AudioSession:
         self._sr: int = 0
         self._name: str = ""
         self._path: Optional[Path] = None
-        self._undo: List[Tuple[np.ndarray, int, str, Tuple[Marker, ...]]] = []
-        #: what undo took back, newest last, with the step it took out of the
-        #: history; any new edit empties it
-        self._redo: List[Tuple[np.ndarray, int, str, Tuple[Marker, ...], EditStep]] = []
+        self._undo: List[_Moment] = []
+        #: what undo took back, newest last; any new edit empties it
+        self._redo: List[_Moment] = []
         self._original: Optional[Tuple[np.ndarray, int]] = None
         self._sel: Tuple[float, float] = (0.0, 0.0)
         self._comparing: bool = False
@@ -269,6 +303,11 @@ class AudioSession:
         #: one it was read from, and each one saved since, by resolved path,
         #: with the history's length then and its last step
         self._held: Dict[str, Tuple[int, Optional[EditStep]]] = {}
+        #: `path` as `_held` has it. Asking the disk on every change of the window's state
+        #: could wait for a network drive that is gone
+        self._at = ""
+        #: `path` was written by `save`, and is not the file that was opened
+        self._saved = False
         #: a take is being recorded: `set_audio`, `undo`, `redo` and `revert`
         #: raise `RecordingError`. Only the Record panel sets it, and it
         #: clears it before it hands its take over.
@@ -300,6 +339,12 @@ class AudioSession:
     def has_audio(self) -> bool:
         return self._y is not None and self._sr > 0 and len(self._y) > 0
 
+    @property
+    def saved(self) -> bool:
+        """Whether `path` is a file that this clip was saved in since it was opened, so
+        that saving again is no surprise to whoever has the original there."""
+        return self._saved
+
     def can_undo(self) -> bool:
         return bool(self._undo)
 
@@ -327,8 +372,23 @@ class AudioSession:
         """
         if self._y is None:
             return False
-        depth, last = self._point()
-        return not any(d == depth and step is last for d, step in self._held.values())
+        return self._point() not in self._held.values()
+
+    def would_lose_audio(self) -> bool:
+        """Whether replacing the clip loses audio, counting what a revert has just taken
+        out: Undo still has it, until another file is opened."""
+        if self.has_unsaved_audio():
+            return True
+        steps = self._undo[-1][4] if self._undo else ()
+        # nothing but a revert leaves fewer steps than there were
+        return (len(steps) > len(self._history)
+                and (len(steps), steps[-1]) not in self._held.values())
+
+    @property
+    def in_its_file(self) -> bool:
+        """Whether the file at `path` has the audio as it is now. After Save As, a revert or
+        an undo takes the clip back to what only the file that was opened has."""
+        return self._held.get(self._at) == self._point()
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         if not self.has_audio:
@@ -346,22 +406,34 @@ class AudioSession:
         self._undo.clear()
         self._redo.clear()
         self._history.clear()
-        self._held = {_resolved(path): (0, None)}
+        self._at = _resolved(path)
+        self._held = {self._at: (0, None)}
+        self._saved = False
         # what the script repeats to get the same samples back, so it records
         # the arguments that were passed rather than what they produced --
         # and which bytes they were applied to
+        subtype, channels = _header(path)
         self._origin = _Origin(path.absolute(), int(rate), sr, mono,
-                               digest=file_digest(path), stat=_stat(path))
+                               digest=file_digest(path), stat=_stat(path),
+                               subtype=subtype, channels=channels if mono else 1)
         # a different file entirely -- the previous clip's markers point at
         # moments in audio that is no longer loaded. `set_audio` does this for
         # recordings; `_apply` does not, so without this a second file would
         # inherit the first one's markers.
         self._set_markers(())
         self._apply(y, int(rate), path.name)
-        found = self._load_sidecar(path)
-        note = f" · {found} marker(s)" if found else ""
-        self.message.emit(
-            f"Loaded {path.name} — {self.duration:.2f}s @ {rate} Hz{note}")
+        said = f"Loaded {path.name} — {self.duration:.2f}s @ {rate} Hz"
+        if self.mixed_from > 1:
+            said += f" · {self.mixed_from} channels mixed into one"
+        try:
+            found = self._load_sidecar(path)
+        except Exception as e:                              # noqa: BLE001
+            # in one line with the rest: a second one would take its place
+            sidecar = self.sidecar_path(path).name
+            log.warning("could not read %s: %s", sidecar, e)
+            self.message.emit(f"{said} · without its markers: {sidecar} cannot be read", True)
+            return
+        self.message.emit(f"{said} · {found} marker(s)" if found else said)
 
     def set_audio(self, y: np.ndarray, sr: int, name: str = "",
                   *, undo_label: str = "", keep_original: bool = False,
@@ -389,7 +461,9 @@ class AudioSession:
             self._history.clear()
             self._origin = _Origin(None, int(sr), take=next(self._takes))
             self._path = None
+            self._at = ""
             self._held = {}
+            self._saved = False
             # different audio entirely: markers placed on the old clip would
             # point at moments that no longer exist
             self._set_markers(())
@@ -411,11 +485,18 @@ class AudioSession:
 
     # ----------------------------------------------------------------- undo
 
+    def _now(self, label: str) -> _Moment:
+        return (np.array(self._y, copy=True), self._sr, label, self._markers,
+                tuple(self._history))
+
+    def _go_to(self, point: _Moment) -> None:
+        y, sr, _, markers, steps = point
+        self._history[:] = steps
+        self._set_markers(markers)
+        self._apply(y, sr, self._name)
+
     def _push_undo(self, label: str, code: Optional[str] = None) -> None:
-        # markers ride along: an edit moves them, so undoing the edit has to
-        # move them back, and recomputing the inverse shift is guesswork
-        self._undo.append((np.array(self._y, copy=True), self._sr, label,
-                           self._markers))
+        self._undo.append(self._now(label))
         del self._undo[:-self._undo_depth]
         self._history.append(EditStep(label, code))
         # a new edit branches off: what was undone cannot follow it
@@ -439,44 +520,43 @@ class AudioSession:
         self._refuse_while_recording()
         if not self._undo:
             return False
-        y, sr, label, markers = self._undo.pop()
-        # every snapshot was pushed together with its step, and the two lists
-        # are only ever cleared together, so the last step is this edit's
-        step = self._history.pop()
-        self._redo.append((np.array(self._y, copy=True), self._sr, label, self._markers, step))
-        self._set_markers(markers)
-        self._apply(y, sr, self._name)
+        point = self._undo.pop()
+        label = point[2]
+        self._redo.append(self._now(label))
+        self._go_to(point)
         self.message.emit(f"Undo: {label}")
         return True
 
     def redo(self) -> bool:
-        """Put back the edit the last undo took out: its audio, its markers
-        and its step in the history, the same step object, so a file saved
-        after that edit holds the audio again."""
+        """Put back what the last undo took out: the audio, the markers and the
+        steps, the same step objects, so a file saved after that edit holds
+        the audio again."""
         self._refuse_while_recording()
         if not self._redo:
             return False
-        y, sr, label, markers, step = self._redo.pop()
-        self._undo.append((np.array(self._y, copy=True), self._sr, label, self._markers))
+        point = self._redo.pop()
+        label = point[2]
+        self._undo.append(self._now(label))
         del self._undo[:-self._undo_depth]
-        self._history.append(step)
-        self._set_markers(markers)
-        self._apply(y, sr, self._name)
+        self._go_to(point)
         self.message.emit(f"Redo: {label}")
         return True
 
     def revert(self) -> bool:
-        """Drop every edit and go back to the audio as it was loaded."""
+        """Go back to the audio as it was loaded, without an edit or a marker.
+        It is one step for undo, which brings all of them back."""
         self._refuse_while_recording()
         if self._original is None:
             return False
+        if not (self._history or self._markers or self.can_compare()):
+            self.message.emit("This is the original audio already.")
+            return True
         y, sr = self._original
-        self._undo.clear()
+        self._undo.append(self._now("revert to original"))
+        del self._undo[:-self._undo_depth]
         self._redo.clear()
-        self._history.clear()
-        self._set_markers(())
-        self._apply(np.array(y, copy=True), sr, self._name)
-        self.message.emit("Reverted to the original audio")
+        self._go_to((np.array(y, copy=True), sr, "", (), ()))
+        self.message.emit("Reverted to the original audio. Undo brings the edits back.")
         return True
 
     def original(self) -> Optional[Tuple[np.ndarray, int]]:
@@ -490,6 +570,12 @@ class AudioSession:
         different for another file or another take -- two takes are never
         the same audio, however alike."""
         return self._origin
+
+    @property
+    def mixed_from(self) -> int:
+        """How many channels the clip was averaged from when its file was opened; 1 when
+        it had one. A fault in one of them can be too small to find in the average."""
+        return self._origin.channels if self._origin else 1
 
     # --------------------------------------------------------- A/B compare
 
@@ -1002,15 +1088,38 @@ class AudioSession:
         gets an Audacity label track, which most of the audio world can read.
         Returns ``None`` when there is nothing to write and no file to write
         beside.
+
+        The file there is replaced once the new one is whole: a disk that
+        fills up half-way must not cost the markers that were in it.
         """
         if path is None:
             if self._path is None:
                 return None
             path = self.sidecar_path(self._path)
+        path = Path(path)
         labels = [kudio.Label(m.start, m.end, m.label) for m in self._markers]
-        written = kudio.save_labels(path, labels)
-        self.message.emit(f"Saved {len(labels)} marker(s) to {written.name}")
-        return written
+        # the suffix stays, since the format goes by it
+        part = path.with_name(f"{path.stem}.part{path.suffix}")
+        try:
+            kudio.save_labels(part, labels)
+            os.replace(part, path)
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+        self.message.emit(f"Saved {len(labels)} marker(s) to {path.name}")
+        return path
+
+    def sidecar_differs(self) -> bool:
+        """Whether the markers are other than those in the file beside the
+        audio; no file is the same as one without markers. Raises what
+        `kudio.load_labels` does when the file there cannot be read."""
+        sidecar = self.sidecar_path(self._path)
+        there = kudio.load_labels(sidecar) if sidecar.is_file() else []
+
+        def rows(spans):                # to the microsecond, as the file has them
+            return sorted((round(a, 6), round(b, 6), text) for a, b, text in spans)
+        return rows((x.start, x.end, x.text) for x in there) != rows(
+            (m.start, m.end, m.label) for m in self._markers)
 
     def load_markers(self, path, *, replace: bool = True) -> int:
         """Read markers from *path*. Returns how many arrived."""
@@ -1024,23 +1133,10 @@ class AudioSession:
         return len(markers)
 
     def _load_sidecar(self, path) -> int:
-        """Pick up ``clip.wav.labels.json`` on open, if it is there.
-
-        Silent when absent — that is the normal case. Not silent when present
-        and broken: a label file that fails to parse is worth a sentence, since
-        the alternative is markers quietly not appearing.
-        """
+        """Pick up ``clip.wav.labels.json`` on open, if it is there. Raises what
+        `kudio.load_labels` does when it is there and cannot be read."""
         sidecar = self.sidecar_path(path)
-        if not sidecar.is_file():
-            return 0
-        try:
-            found = self.load_markers(sidecar)
-        except Exception as e:                              # noqa: BLE001
-            log.warning("could not read %s: %s", sidecar, e)
-            self.message.emit(f"{sidecar.name} could not be read — "
-                              f"{type(e).__name__}: {e}")
-            return 0
-        return found
+        return self.load_markers(sidecar) if sidecar.is_file() else 0
 
     def _set_markers(self, markers: Tuple[Marker, ...]) -> None:
         if markers != self._markers:
@@ -1090,7 +1186,9 @@ class AudioSession:
         path = Path(path)
         kudio.save_wave(path, self._y, self._sr, subtype=subtype)
         self._wrote(path)
-        self._held[_resolved(path)] = self._point()
+        self._at = _resolved(path)
+        self._held[self._at] = self._point()
+        self._saved = True
         # the clip is that file now, as after Save As in any editor: its name
         # goes on the tab, and its markers beside it. Where the audio came
         # from for the script (`origin`) does not change.

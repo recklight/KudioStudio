@@ -1,9 +1,9 @@
-// Edit → Settings…, and putting the settings into effect on the page.
+// File → Settings…, and putting the settings into effect on the page.
 //
 // The server keeps the values (web/options.py) and every state it sends
 // carries them; `applyOptions` puts the page's share into effect whenever
-// they change: the size, the fonts, the spectrogram's colours and the
-// question before unsaved audio is replaced. A change in the dialog takes
+// they change: the size, the look, the fonts, the spectrogram's colours and
+// the question before unsaved audio is replaced. A change in the dialog takes
 // effect at once, so there is nothing to confirm and Close only closes.
 
 import { call } from "./api.js";
@@ -77,9 +77,15 @@ export function applyOptions(options, hooks = {}) {
       hooks.cramped?.(shownZoom, options.zoom);
     }
   }
+  if (options.look !== applied.look) {
+    // theme.css came with the look of the moment as the plain :root; from
+    // here on the attribute says which of its two it is
+    if (options.look) root.dataset.theme = options.look;
+    redraw = true;
+  }
   if (options.text_colors !== applied.text_colors) {
-    // theme.css holds each set under :root[data-text="…"]; standard is
-    // the plain :root
+    // theme.css holds each look's sets under [data-text="…"]; standard is
+    // the look's own
     if (options.text_colors && options.text_colors !== "standard") {
       root.dataset.text = options.text_colors;
     } else if (applied.text_colors) {
@@ -109,7 +115,8 @@ export function nextZoom(zooms, zoom, step) {
   return zooms[Math.min(Math.max(i, 0), zooms.length - 1)];
 }
 
-const DEPTHS = [["PCM_16", "16-bit PCM"], ["PCM_24", "24-bit PCM"], ["FLOAT", "32-bit float"]];
+const DEPTHS = [["source", "As the source"], ["PCM_16", "16-bit PCM"], ["PCM_24", "24-bit PCM"], ["FLOAT", "32-bit float"]];
+const LOOKS = { light: "Light", dark: "Dark" };
 const TEXT_SETS = { standard: "Standard", bright: "Bright", warm: "Warm", high: "High contrast" };
 
 function fontBox(info, key, show) {
@@ -131,7 +138,7 @@ function fontBox(info, key, show) {
   return Object.assign(wrap, { set(value) { input.value = value; look(); } });
 }
 
-/** Edit → Settings…: resolves when it is closed. */
+/** File → Settings…: resolves when it is closed. */
 export async function openSettings() {
   let info = await call("options.describe");
   let claude = await call("claude.describe");
@@ -172,18 +179,21 @@ export async function openSettings() {
       onChange: (code) => { language = code; done(true); },
     });
     rows.row("Language / 語言", languages);
+    controls.look = ui.select(info.looks.map((name) => [name, LOOKS[name] || name]),
+                              { translate: true, onChange: (v) => put("look", v) });
+    rows.row("Look", controls.look);
     controls.zoom = ui.select(info.zooms.map((z) => [String(z), `${Math.round(z * 100)}%`]),
                               { onChange: (v) => put("zoom", Number(v)) });
     rows.row("Size", controls.zoom, { tip: "Ctrl+= and Ctrl+- step through the sizes; Ctrl+0 is 100%. A window too small for the size shows as much of it as fits." });
     controls.text_colors = ui.select(info.text_colors.map((name) => [name, TEXT_SETS[name] || name]),
                                      { translate: true, onChange: (v) => put("text_colors", v) });
     rows.row("Text colour", controls.text_colors,
-             { tip: "Brighter text and figures for a dim screen, warmer for the evening, or the most contrast. Warnings keep their red and passes their green." });
+             { tip: "Bright stands out more than Standard, Warm is for the evening, and High contrast stands out most. Warnings keep their red and passes their green." });
     controls.ui_font = fontBox(info, "ui_font", put);
     rows.row("Font", controls.ui_font, { tip: "Any installed font; empty is the window's own." });
     controls.mono_font = fontBox(info, "mono_font", put);
     rows.row("Numbers font", controls.mono_font,
-             { tip: "For figures, times and code; one with digits of even width keeps columns lined up." });
+             { tip: "For figures and times; one with digits of even width keeps columns lined up." });
 
     rows = group("Editing");
     // a number goes to the server when the box is left or Enter is pressed:
@@ -203,7 +213,7 @@ export async function openSettings() {
     rows = group("Saving");
     controls.bit_depth = ui.select(DEPTHS, { translate: true, onChange: (v) => put("bit_depth", v) });
     rows.row("Bit depth", controls.bit_depth,
-             { tip: "What Save As writes. FLAC holds no float and gets 24-bit instead." });
+             { tip: "What Save As writes. As the source, it is what the file had that was opened; a recording made here and an MP3 become 16-bit. FLAC holds at most 24-bit." });
     controls.output_dir = ui.path({ kind: "folder", title: "Output folder",
                                     onChange: (v) => put("output_dir", v) });
     controls.output_dir.set = (v) => { controls.output_dir.value = v || ""; };
@@ -224,7 +234,7 @@ export async function openSettings() {
     controls.ask_before_replacing = ui.check("Ask before unsaved audio is replaced",
                                              { onChange: (v) => put("ask_before_replacing", v) });
     rows.row("", controls.ask_before_replacing,
-             { tip: "Off, opening a file, recording, reverting to the original or quitting goes ahead without a question, and edits or recordings not saved are lost." });
+             { tip: "Off, opening a file, recording, starting another check or quitting goes ahead without a question. Edits and recordings not saved are lost, and so is what a check has found and no file holds." });
 
     rows = group("Claude");
     const keyLine = ui.readout("");

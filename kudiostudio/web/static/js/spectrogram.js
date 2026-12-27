@@ -14,7 +14,7 @@
 
 import { data } from "./api.js";
 import { hertz, ticks } from "./format.js";
-import { TimePlot, monoFont } from "./timeplot.js";
+import { TimePlot, css, monoFont } from "./timeplot.js";
 import { pointIn } from "./zoom.js";
 
 /** How far the vertical axis can be narrowed: this share of its height. */
@@ -40,7 +40,6 @@ export class SpectrogramPlot extends TimePlot {
     this.error = "";
     this.offscreen = document.createElement("canvas");
     this.overlay = null;        // { times, hz } -- a panel's curve, in Hz
-    this.pitchColor = getComputedStyle(document.documentElement).getPropertyValue("--pitch").trim();
   }
 
   /** A curve over the image, or null to take it down. */
@@ -161,6 +160,7 @@ export class SpectrogramPlot extends TimePlot {
       rows: Math.min(1024, Math.max(1, Math.round(this.area.h * dpr))),
     };
     if (this.yZoomed) Object.assign(asked, { y0: this.yLo, y1: this.yHi });
+    if (this.of) asked.of = this.of;
     try {
       const { meta, buffer } = await data("image", asked, this.controller.signal);
       if (Number(meta.version) !== this.version || meta.kind !== "image") return;
@@ -206,7 +206,12 @@ export class SpectrogramPlot extends TimePlot {
     }
   }
 
-  selectionFill() { return "rgba(255, 176, 46, 0.07)"; }
+  get over() {
+    if (!this.image) return super.over;
+    const c = this.colors;
+    return { select: c["select-on-image"], fill: c["select-fill-on-image"], playhead: "#ffffff",
+             marker: c["marker-on-image"], tab: "rgba(15, 17, 26, 0.72)" };
+  }
 
   drawContent(ctx, a) {
     if (this.image) {
@@ -221,7 +226,7 @@ export class SpectrogramPlot extends TimePlot {
     this.drawOverlay(ctx, a);
     if (this.error) {
       ctx.fillStyle = this.colors.hint;
-      ctx.font = `12px ${monoFont()}`;
+      ctx.font = `12px ${css("--font-ui")}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(this.error, a.x + a.w / 2, a.y + a.h / 2);
@@ -236,11 +241,9 @@ export class SpectrogramPlot extends TimePlot {
     const curve = this.overlay;
     if (!curve || this.yUnits !== "Hz") return;
     ctx.save();
-    ctx.strokeStyle = this.pitchColor;
+    ctx.strokeStyle = this.colors.pitch;
     ctx.lineWidth = 2;
     ctx.lineJoin = "round";
-    ctx.shadowColor = this.pitchColor;
-    ctx.shadowBlur = 6;
     ctx.beginPath();
     let open = false;
     const { t0, t1 } = this.view;
@@ -312,7 +315,7 @@ export class SpectrogramPlot extends TimePlot {
     }
     if (this.yUnits === "Hz" || mel) {
       ctx.save();
-      ctx.fillStyle = this.yZoomed ? this.colors.accent : this.colors.hint;
+      ctx.fillStyle = this.yZoomed ? this.colors.select : this.colors.hint;
       ctx.textAlign = "right";
       ctx.textBaseline = "top";
       ctx.fillText("Hz", a.x - 8, a.y);

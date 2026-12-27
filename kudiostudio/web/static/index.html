@@ -9,44 +9,64 @@
   <link rel="stylesheet" href="/theme.css">
   <link rel="stylesheet" href="/static/css/app.css">
   <link rel="stylesheet" href="/static/css/panels.css">
+  <link rel="stylesheet" href="/static/css/check.css">
   <script type="module" src="/static/js/main.js"></script>
 </head>
 <body>
-<div class="app" id="app" data-state="empty">
+<div class="app" id="app" data-state="empty" data-page="check">
 
   <header class="topbar">
     <div class="brand">
       <img class="brand-mark" src="/assets/logo.png" alt="">
       <span class="brand-name">Kudio<b>Studio</b></span>
     </div>
+    <div class="segmented pages">
+      <button class="active" id="page-check" data-t>Check</button>
+      <button id="page-edit" data-t>Edit one file</button>
+    </div>
     <nav class="menubar" id="menubar"></nav>
     <div class="file-chip" id="file-chip" hidden>
       <span class="file-name" id="file-name"></span>
+      <span class="file-unsaved" id="file-unsaved" data-t data-t-title="The clip as it is now is not in a file of this name. Ctrl+S saves it." hidden>Not saved</span>
       <span class="file-meta mono" id="file-meta"></span>
     </div>
-    <nav class="top-actions">
-      <button class="btn ghost" id="open" data-t-title="Open audio files (Ctrl+O)">
-        <i data-icon="open"></i><span data-t>Open</span>
-      </button>
-      <button class="btn ghost icon-only" id="save" data-t-title="Save audio as (Ctrl+Shift+S)" disabled>
-        <i data-icon="save"></i>
-      </button>
-      <span class="divider"></span>
-      <button class="btn ghost icon-only" id="undo" data-t-title="Undo (Ctrl+Z)" disabled>
-        <i data-icon="undo"></i>
-      </button>
-      <button class="btn ghost icon-only" id="revert" data-t-title="Revert to original" disabled>
-        <i data-icon="revert"></i>
-      </button>
-      <span class="divider"></span>
-      <button class="btn ghost icon-only" id="zoom-selection" data-t-title="Zoom to selection (Ctrl+E)" disabled>
-        <i data-icon="zoom-in"></i>
-      </button>
-      <button class="btn ghost icon-only" id="zoom-full" data-t-title="Zoom out to whole clip (Ctrl+F)" disabled>
-        <i data-icon="zoom-full"></i>
-      </button>
-    </nav>
   </header>
+
+  <nav class="editbar">
+    <button class="btn ghost" id="open" data-t-title="Open audio files (Ctrl+O)">
+      <i data-icon="open"></i><span data-t>Open</span>
+    </button>
+    <button class="btn ghost icon-only" id="save" data-t-title="Save audio as (Ctrl+Shift+S)" disabled>
+      <i data-icon="save"></i>
+    </button>
+    <span class="divider"></span>
+    <button class="btn ghost icon-only" id="undo" data-t-title="Undo (Ctrl+Z)" disabled>
+      <i data-icon="undo"></i>
+    </button>
+    <button class="btn ghost icon-only" id="revert" data-t-title="Revert to original" disabled>
+      <i data-icon="revert"></i>
+    </button>
+    <span class="divider"></span>
+    <button class="btn ghost" id="crop" data-t-title="Crop to selection (Ctrl+T)" disabled>
+      <i data-icon="crop"></i><span data-t>Keep the selection</span>
+    </button>
+    <button class="btn ghost" id="delete-selection" data-t-title="Delete (Del)" disabled>
+      <i data-icon="delete"></i><span data-t>Delete the selection</span>
+    </button>
+    <span class="divider"></span>
+    <button class="btn ghost icon-only" id="zoom-selection" data-t-title="Zoom to selection (Ctrl+E)" disabled>
+      <i data-icon="zoom-in"></i>
+    </button>
+    <button class="btn ghost icon-only" id="zoom-full" data-t-title="Zoom out to whole clip (Ctrl+F)" disabled>
+      <i data-icon="zoom-full"></i>
+    </button>
+    <div class="from-check" id="from-check" hidden>
+      <span class="from-check-said" id="from-check-said"></span>
+      <button class="btn" id="back-to-check">
+        <i data-icon="back"></i><span data-t>Back to the check</span>
+      </button>
+    </div>
+  </nav>
 
   <aside class="sidebar">
     <section class="side-section files">
@@ -123,6 +143,7 @@
           <i data-icon="open"></i><span data-t>Open audio…</span>
         </button>
         <p class="hint mono">WAV · FLAC · OGG · MP3 · AIFF</p>
+        <p class="to-check"><span id="to-check-before"></span><button id="empty-check" data-t>Check</button><span id="to-check-after"></span></p>
       </div>
     </div>
 
@@ -153,7 +174,7 @@
           <input class="num mono" type="number" id="n_mfcc" min="4" max="128">
         </div>
         <label class="check" id="log-freq-wrap"><input type="checkbox" id="log-freq"><span class="check-box"></span><span data-t>Log frequency axis</span></label>
-        <label class="check loudness-check" id="loudness-wrap"><input type="checkbox" id="show-loudness" disabled><span class="check-box"></span><span data-t>Loudness over time</span></label>
+        <label class="check" id="loudness-wrap"><input type="checkbox" id="show-loudness" disabled><span class="check-box"></span><span data-t>Loudness over time</span></label>
       </section>
       <section class="panel-section" data-panel="inspect">
         <h3 data-t>Selection</h3>
@@ -170,7 +191,7 @@
         </div>
       </section>
       <section class="panel-section" data-panel="inspect">
-        <h3 data-t>Levels</h3>
+        <h3><span data-t>Levels</span> <span class="hint" id="lv-mixed"></span></h3>
         <dl class="levels" id="levels">
           <dt data-t>peak</dt><dd class="mono" id="lv-peak">—</dd>
           <dt data-t>true peak</dt><dd class="mono" id="lv-true-peak">—</dd>
@@ -213,6 +234,89 @@
       </label>
     </div>
   </footer>
+
+  <main class="check-page" id="check">
+    <div class="check-start" id="check-start">
+      <header class="start-lead">
+        <h1 data-t>Check a lot of recordings</h1>
+        <p data-t>Which files have something wrong, and at what second: click a line and hear it. The files are only read.</p>
+      </header>
+      <div class="start-body">
+        <div class="start-main" id="start-main"></div>
+        <aside class="start-side" id="start-side"></aside>
+      </div>
+      <footer class="check-go" id="check-go"></footer>
+    </div>
+    <div class="check-run" id="check-run" hidden></div>
+    <div class="check-results" id="check-results" hidden>
+      <header class="found-head">
+        <p class="found-run" id="found-run"></p>
+        <div class="found-acts">
+          <div class="segmented">
+            <button id="found-lines" data-t>List</button>
+            <button id="found-table" data-t>Table</button>
+            <button id="found-spectra" data-t>Folder spectra</button>
+            <button id="found-timeline" data-t>Timeline</button>
+          </div>
+          <button class="btn" id="found-another" data-t>Check another folder…</button>
+          <button class="btn" id="found-again" data-t>Change the checks</button>
+          <button class="btn primary" id="found-save" data-t>Save the results…</button>
+        </div>
+        <div class="tally" id="found-title"></div>
+        <div class="found-saved" id="found-saved"></div>
+        <div class="found-busy" id="found-busy"></div>
+      </header>
+      <div class="found-columns">
+        <section class="found">
+          <div class="found-list" id="found-list" tabindex="0" role="listbox"></div>
+          <div class="found-view" id="found-view" hidden></div>
+          <footer class="found-foot">
+            <button class="btn" id="found-files" data-t-title="The files on show replace the Files list, to go through one by one with the arrow keys."></button>
+            <span id="found-heard"></span>
+            <span class="hint" data-t>↑ ↓ the line above and below; Space plays and stops</span>
+          </footer>
+        </section>
+        <section class="excerpt" id="excerpt">
+          <header class="excerpt-top">
+            <div>
+              <div class="excerpt-name" id="excerpt-name"></div>
+              <div class="excerpt-text" id="excerpt-text"></div>
+              <button class="unfold" id="excerpt-other"></button>
+            </div>
+            <select id="excerpt-channel" data-t-title="The channel that is shown and played"></select>
+          </header>
+          <div class="caution" id="excerpt-changed" data-t hidden>This file has changed since it was checked. What is shown and played is the file as it is now.</div>
+          <div class="caution" id="excerpt-said" hidden></div>
+          <details id="excerpt-more" hidden><summary data-t>Details</summary><p class="mono" id="excerpt-detail"></p></details>
+          <p class="hint excerpt-hint" data-t>Click a line to look at its place in the file and to hear it.</p>
+          <div class="excerpt-plots" id="excerpt-plots" hidden>
+            <div class="plot-body"><canvas id="excerpt-wave"></canvas></div>
+            <div class="listen">
+              <button class="play" id="check-play" data-t-title="Play or stop (Space)" disabled>
+                <i data-icon="play" class="when-stopped"></i>
+                <i data-icon="stop" class="when-playing"></i>
+              </button>
+              <div class="when">
+                <div class="clock">
+                  <span class="time mono" id="check-time">0:00.0</span>
+                  <span class="total mono" id="check-total"></span>
+                </div>
+                <div class="hint"><span id="excerpt-readout"></span><span id="check-span"></span></div>
+              </div>
+              <button class="unfold" id="excerpt-spectrogram"></button>
+            </div>
+            <div class="plot-body tall" id="excerpt-lower"><canvas id="excerpt-spec"></canvas></div>
+          </div>
+          <footer class="excerpt-foot">
+            <button class="btn" id="excerpt-back" data-t data-t-title="The line above (↑)">◀ Previous</button>
+            <span class="where" id="excerpt-where"></span>
+            <button class="btn" id="excerpt-next" data-t data-t-title="The line below (↓)">Next ▶</button>
+            <button class="btn excerpt-edit" id="excerpt-edit" data-t data-t-title="Open the file for editing, with this place selected" disabled>Edit this file</button>
+          </footer>
+        </section>
+      </div>
+    </div>
+  </main>
 
   <div class="statusbar">
     <span class="status-dot" id="status-dot"></span>

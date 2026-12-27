@@ -8,8 +8,6 @@ A translation that needs the values in another order numbers them
 """
 
 MESSAGES = {
-    'Desktop workbench for the kudio audio toolkit.':
-        'kudio 音訊工具組的桌面工作台。',
     'audio files to open on start-up; a corpus manifest (.json) opens in the Manifest panel':
         '啟動時要開啟的音訊檔；語料庫 manifest（.json）會在 Manifest 面板中開啟',
     'debug logging':
@@ -26,6 +24,8 @@ MESSAGES = {
         '開啟(&O)…',
     'Open &manifest…':
         '開啟 manifest(&M)…',
+    'Sa&ve':
+        '儲存(&V)',
     'Save &As…':
         '另存新檔(&A)…',
     'Save &selection as…':
@@ -122,6 +122,8 @@ MESSAGES = {
         '外掛：{}',
     'Plugin {} was left out — {}':
         '外掛 {} 未載入 — {}',
+    'ValueError: it has no script, the module that draws it':
+        'ValueError: 沒有寫 script，也就是畫面板的那個模組',
     'ValueError: it has no id':
         'ValueError: 它沒有 id',
     'ValueError: its id {} is already on the rail':
@@ -130,22 +132,44 @@ MESSAGES = {
         'ValueError: 它的 id {} 是視窗本身指令的名稱',
     'Record over the open clip?':
         '要錄音取代目前開啟的音訊嗎？',
-    'It replaces the open clip, and whatever is not saved in it is lost: the edits since it was opened or last saved, or the whole take if it was recorded here and never saved.':
-        '目前開啟的音訊會被取代，還沒存檔的部分就沒了：開啟或上次存檔之後的編輯，或在這裡錄下、還沒存過檔的整段錄音。',
-    'Revert to original?':
-        '要還原為原始音訊嗎？',
-    'Revert':
-        '還原',
-    'Every edit is dropped, the unsaved ones too, and the markers are cleared. Undo cannot bring them back.':
-        '全部的編輯都會捨棄，還沒存檔的也一樣，標記也會清掉，按「復原」也拿不回來。',
+    'It replaces the open clip, and whatever is not saved in it is lost: the edits since it was opened or last saved, with any that Revert to original took out, or the whole take if it was recorded here and never saved.':
+        '目前開啟的音訊會被取代，還沒存檔的部分就沒了：開啟或上次存檔之後的編輯（包括剛才還原掉的），或在這裡錄下、還沒存過檔的整段錄音。',
     'Open another file?':
         '要開啟另一個檔案嗎？',
     'Quit without saving?':
         '不儲存就結束嗎？',
     'Quit without saving':
         '不儲存，結束',
-    'If you quit now, whatever is not saved in the open clip is lost: the edits since it was opened or last saved, or the whole take if it was recorded here and never saved.':
-        '現在結束，目前的音訊還沒存檔的部分就沒了：開啟或上次存檔之後的編輯，或在這裡錄下、還沒存過檔的整段錄音。',
+    'If you quit now, whatever is not saved in the open clip is lost: the edits since it was opened or last saved, with any that Revert to original took out, or the whole take if it was recorded here and never saved.':
+        '現在結束，目前的音訊還沒存檔的部分就沒了：開啟或上次存檔之後的編輯（包括剛才還原掉的），或在這裡錄下、還沒存過檔的整段錄音。',
+    'Quit without saving the results?':
+        '不儲存檢查結果就結束嗎？',
+    'Start without saving the last results?':
+        '不儲存前一次的結果就開始嗎？',
+    'Start without saving':
+        '不儲存，開始檢查',
+    'The last check took {}, and its results are in no file. The new one takes their place, and they are lost.':
+        '前一次檢查花了 {}，結果還沒存成檔案，開始新的檢查就沒了。',
+    'The check is done: {}.':
+        '檢查跑完了：{}。',
+    'The check took {}, and its results are in no file. If you quit now they are lost.':
+        '這次檢查花了 {}，結果還沒存成檔案，現在結束就沒了。',
+    'Stop the check and quit?':
+        '還在檢查，要停止並結束嗎？',
+    'Stop and quit':
+        '停止並結束',
+    'Stop saving and quit?':
+        '結果還在存，要停止並結束嗎？',
+    'The results are still being saved. If you quit now, none of these files is kept.':
+        '結果還沒存完，現在結束，這次存的檔都不會留下。',
+    'The check is still listing the files.':
+        '還在列出檔案。',
+    'The check is at {}, file {} of {}.':
+        '檢查到「{}」，第 {} 支，共 {} 支。',
+    'The check is at file {} of {}.':
+        '檢查到第 {} 支，共 {} 支。',
+    'If you quit now it stops, and what it has found is lost.':
+        '現在結束就會停下來，已經找到的也沒了。',
     'Quit while recording?':
         '還在錄音，要結束嗎？',
     'Quit without the recording':
@@ -190,6 +214,8 @@ MESSAGES = {
         '接合處現在是硬切 — 每個接點都可能出現喀聲。',
     '{}  ·  {}s  ·  {} Hz  ·  {} samples':
         '{}  ·  {} 秒  ·  {} Hz  ·  {} 個樣本',
+    'Stopping what is running, then quitting.':
+        '正在停止執行中的工作，停好就結束。',
     'Quitting when {} finishes — a running job cannot be stopped half-way.':
         '將在{}完成後結束 — 執行中的工作無法中途停止。',
     'Quitting when {} and {} finish — a running job cannot be stopped half-way.':
@@ -198,8 +224,10 @@ MESSAGES = {
         '將在{}完成後停止 — 執行中的工作無法中途停止。再按一次 Ctrl+C 會立刻停止，工作做到哪裡就停在哪裡。',
     'Stopping when {} and {} finish — a running job cannot be stopped half-way. Ctrl+C again stops now, with the jobs unfinished.':
         '將在{}與{}完成後停止 — 執行中的工作無法中途停止。再按一次 Ctrl+C 會立刻停止，工作做到哪裡就停在哪裡。',
-    'Could not open {} — {}: {}':
-        '無法開啟 {} — {}: {}',
+    '{} · {} was not opened':
+        '{} · 沒有開啟 {}',
+    '{} · {} was not opened; others in the Files list: {}':
+        '{} · 沒有開啟 {}，其他 {} 個檔在檔案清單裡',
     'Not found: {} — left out of the Files list.':
         '找不到：{} — 沒有放進檔案清單。',
     'Not found: {} and {} more — left out of the Files list.':
@@ -224,63 +252,27 @@ MESSAGES = {
         '請先載入音訊檔。',
     'Batch':
         '批次',
-    'Survey':
-        '整批檢查',
+    'Check':
+        '檢測',
     # the Survey panel
-    'A folder to survey':
-        '要檢查的資料夾',
     'Files list':
         '檔案清單',
-    'Survey the files in the Files list instead of a folder.':
-        '改為檢查檔案清單裡的檔案，而不是資料夾。',
     'source':
         '來源',
     "Samples in a row at full scale that count as clipping: three is kudio's own; two or one match tools that count shorter runs.":
         '連續幾個滿刻度樣本才算削波：3 是 kudio 自己的；2 或 1 對應算得比較短的工具。',
-    'Narrowband lines and combs':
-        '窄頻線和梳狀',
-    'Voice share, beside a phase-scrambled copy':
-        '人聲比例，並列相位打散的對照',
-    "The copy keeps the take's spectrum but not how it rises and falls. A share well above the copy's means the take rises and falls more than a steady sound: speech does, and so do knocks and a machine that cycles, so listen before calling it a voice.":
-        '副本保有這支檔的頻譜，但沒有它時間上的起伏。比例明顯高於副本，表示這支檔的起伏比穩定的聲音多：語音會，敲擊和循環運轉的機器也會，所以要聽過才能說是人聲。',
-    'For one recording cut into files. Takes recorded one at a time do not join, and smooth ones would all show as seams.':
-        '給一條被切成多個檔的錄音用。分開錄的檔案本來就接不上，內容平滑的話每一支都會被標成接縫。',
-    'Seams between neighbouring takes':
-        '相鄰檔案之間的接縫',
-    'Surveying…':
-        '檢查中…',
-    'Results':
-        '結果',
     'show':
         '顯示',
-    'all':
-        '全部',
-    'any finding':
-        '有任何發現',
-    'clipped':
-        '有削波',
-    'band-limited':
-        '頻寬受限',
-    'coarse grid':
-        '格點粗於 16 位元',
-    'narrowband lines':
-        '有窄頻線',
-    'rises and falls':
-        '有起伏',
-    'seam':
-        '有接縫',
-    'Show the table':
-        '顯示表格',
-    'Put these in the Files list':
-        '把這些放進檔案清單',
+    'Put the {} listed in the Files list':
+        '把清單上的 {} 支放進單檔編輯',
+    'Put the {} on the chart in the Files list':
+        '把圖上的 {} 支放進單檔編輯',
+    'subtract':
+        '減去哪個資料夾',
+    'nothing':
+        '不減',
     'The files on show replace the Files list, to go through one by one with the arrow keys.':
         '顯示中的檔案取代檔案清單，可以用方向鍵一支一支看。',
-    'Export CSV…':
-        '匯出 CSV…',
-    'Export the survey':
-        '匯出檢查結果',
-    "Nothing here changes the files. A finding is one of audio_report's; the lines, the voice share and the seams are columns to sort the takes by: a click on a heading sorts by it, the numbers largest first, and a second click turns the order round.":
-        '這裡不會改動任何檔案。發現指的是 audio_report 的發現；窄頻線、人聲比例和接縫是用來排序檔案的欄位：點欄位標題就依那一欄排序，數字由大到小，再點一次順序反過來。',
     'Rate':
         '取樣率',
     'none':
@@ -305,18 +297,10 @@ MESSAGES = {
         '發現',
     '{} of {} — {}':
         '第 {} 支，共 {} 支 — {}',
-    'Surveying {} files …':
+    'Checking {} files …':
         '正在檢查 {} 支檔案…',
-    'Survey complete: {}.':
-        '檢查完成：{}。',
     'Folder spectra':
         '資料夾頻譜',
-    'detector':
-        '偵測器',
-    "kudio.speech_ratio is kudio's own frame-by-frame judgement. Silero VAD is a trained model, used here at 16 kHz on 100–4000 Hz brought to one level.":
-        'kudio.speech_ratio 是 kudio 自己逐音框的判斷。Silero VAD 是訓練過的模型，這裡把 100–4000 Hz 降到 16 kHz、調到同一個音量再給它聽。',
-    'no voice detector {} here':
-        '這裡沒有 {} 這個人聲偵測器',
     'Timeline':
         '時間軸',
     "Each folder's takes averaged into one spectrum, laid over each other or taken from one of them.":
@@ -333,8 +317,6 @@ MESSAGES = {
         '各檔的中位數',
     'average':
         '平均方式',
-    'less':
-        '減去',
     'Mean power: the loud takes weigh most, as in a model trained on the folder. Median: the typical take, which one loud take cannot move.':
         '功率平均：大聲的檔份量最重，和用這個資料夾訓練模型時一樣。中位數：典型的一支檔，單一支大聲的檔拉不動它。',
     'Take one folder\'s spectrum from the others: what one class of recording holds that the other does not.':
@@ -343,8 +325,6 @@ MESSAGES = {
         '比 {} 高出的 dB',
     'dB re full scale per Hz':
         'dB（相對滿刻度，每 Hz）',
-    'No take long enough for a spectrum: run the survey first.':
-        '沒有夠長、可以算頻譜的檔：請先執行檢查。',
     '{} folder(s) at another rate than the reference left out.':
         '有 {} 個資料夾的取樣率和參考資料夾不同，沒有畫出來。',
     'Band level':
@@ -371,8 +351,6 @@ MESSAGES = {
         '正規表示式，群組依序是年、月、日、時、分、秒，有的話再加上毫秒。留空時可以讀 20261111_143111、2026-11-11T14:31:11 這類寫法。',
     'Draw':
         '畫出',
-    'A click on a take opens it. Shaded: a gap, where at least a whole take and two seconds are missing. Ringed: a take with a finding or a seam.':
-        '點一支檔就會開啟它。陰影：空檔，至少少了一整支檔而且超過兩秒。加框：有發現或接縫的檔。',
     'time':
         '時間',
     '{} takes on the clock, {}.':
@@ -385,26 +363,12 @@ MESSAGES = {
         '沒有空檔',
     'the pattern needs six groups: year, month, day, hour, minute, second':
         '樣式需要六個群組：年、月、日、時、分、秒',
-    '{} files, {} with a finding':
-        '{} 支檔案，{} 支有發現',
-    '{} files, {} with a finding, {} would not load':
-        '{} 支檔案，{} 支有發現，{} 支無法載入',
-    '{} files, {} with a finding — stopped before the end':
-        '{} 支檔案，{} 支有發現 — 在結束前停下',
-    '{} files, {} with a finding, {} would not load — stopped before the end':
-        '{} 支檔案，{} 支有發現，{} 支無法載入 — 在結束前停下',
-    'Survey failed — {}':
+    'The check failed — {}':
         '檢查失敗 — {}',
-    'Nothing to survey: open some files, or pick a folder.':
-        '沒有可檢查的：先開幾支檔案，或選一個資料夾。',
     '{} files in the Files list.':
         '檔案清單裡有 {} 支檔案。',
     'No file to put in the list.':
         '沒有檔案可放進清單。',
-    'Nothing to export: run the survey first.':
-        '沒有可匯出的：先執行檢查。',
-    'Saved {} and {}.':
-        '已儲存 {} 和 {}。',
     '{}/{} file(s) written to {}':
         '已將 {}/{} 個檔案寫入 {}',
     'Batch complete — {}/{} written, {} failed':
@@ -833,6 +797,26 @@ MESSAGES = {
         '已有降噪工作在執行中。',
     'noise estimate':
         '雜訊估計',
+    "Minima-controlled recursive averaging: tracks the noise while speech is present, by watching each bin's running minimum. The general-purpose choice, and what trad_enhance uses. It starts from the opening frame, so after a quiet opening it can leave noise in some bins for the first second or two.":
+        'MCRA（minima-controlled recursive averaging）：看每個頻率格的移動最小值，所以有人說話時也能繼續追蹤雜訊。一般情況選它就好，trad_enhance 用的也是它。它從第一幀開始估計，所以開頭安靜的錄音，前一兩秒可能有些頻率格還留著雜訊。',
+    'A low quantile of each bin over the whole file, scaled to the mean of steady noise (the 15th percentile of noise power is 0.16 of its mean, 7.9 dB low). Offline only — it needs to see the future — and usually the most accurate of these when the noise is steady and the file is not one continuous shout.':
+        '每個頻率格在整個檔案上的一個低分位數，再放大到穩定雜訊的平均值（雜訊功率的第 15 百分位數是平均值的 0.16 倍，低了 7.9 dB）。它要看到後面的聲音，所以只能離線用；雜訊穩定、檔案又不是從頭吼到尾時，通常是這幾種裡最準的。',
+    'Average of the first few frames, assumed to be room tone. Exact when that is true and badly wrong when it is not.':
+        '前幾幀的平均，假設那是房間底噪。真的是底噪時很準，不是的時候就錯得離譜。',
+    'Running minimum over a sliding window, bias-compensated. Follows non-stationary noise faster than MCRA and is noisier.':
+        '滑動視窗內的移動最小值，並補償它的偏差。追蹤變動的雜訊比 MCRA 快，代價是估計值跳動得比較厲害。',
+    'Choose an effect':
+        '選一個效果',
+    'Compare ways of denoising':
+        '比較幾種降噪的做法',
+    'Open a manifest':
+        '開一份 manifest',
+    'Pitch over time':
+        '音高隨時間的變化',
+    'Record from a microphone':
+        '用麥克風錄音',
+    'Mix speech with noise':
+        '把語音和雜訊混在一起',
     'Select a kudioenhance run directory first.':
         '請先選擇 kudioenhance 執行目錄。',
     'Select a kudioenhance run directory, or type the name of published weights ({}), first.':
@@ -1056,6 +1040,8 @@ MESSAGES = {
         '已有其他工作在執行中。',
     'Nothing wrong with the recording itself. This says the audio is technically sound, not that it sounds good — for that, try the DNSMOS button below.':
         '錄音本身沒有問題。這只表示音訊在技術上沒問題，不代表它聽起來好 — 若要評估聽感，請試試下方的 DNSMOS 按鈕。',
+    'Nothing found once the channels were mixed into one. To look at each of them, use Check. This does not say that it sounds good either — for that, try the DNSMOS button below.':
+        '混成一個聲道後沒有找到問題，要逐聲道看，用「檢測」。這也不代表它聽起來好 — 若要評估聽感，請試試下方的 DNSMOS 按鈕。',
     'PESQ, STOI and SDR back-ends available.':
         'PESQ、STOI 與 SDR 後端皆可使用。',
     'no original audio in this session':
@@ -1377,14 +1363,50 @@ MESSAGES = {
         '復原：{}',
     'Redo: {}':
         '重做：{}',
-    'Reverted to the original audio':
-        '已還原為原始音訊',
+    # what undo and redo call the window's own edits; an effect goes by the name it has in
+    # its panel
+    'cut':
+        '剪下',
+    'delete':
+        '刪除',
+    'paste':
+        '貼上',
+    'crop':
+        '裁切',
+    'revert to original':
+        '還原為原始音訊',
+    'Reverted to the original audio. Undo brings the edits back.':
+        '已還原為原始音訊。按「復原」可以拿回剛才的編輯。',
+    'This is the original audio already.':
+        '現在就是原始音訊，沒有東西要還原。',
+    'Nothing has changed since it was opened or last saved.':
+        '開啟或上次存檔之後沒有改過，不用存。',
+    'Saved {} · {} marker(s) in {}':
+        '已儲存 {} · {} 個標記存在 {}',
+    '{} · {} marker(s) in {}':
+        '{} · {} 個標記存在 {}',
+    'The markers are not saved: {}':
+        '標記沒有存：{}',
+    'Saved {} · The markers are not saved: {}':
+        '已儲存 {} · 標記沒有存：{}',
+    '{} · The markers are not saved: {}':
+        '{} · 標記沒有存：{}',
+    '{} cannot be read, and was left as it is. Save under Markers writes over it.':
+        '{} 讀不了，所以沒有動它。要蓋掉它，按標記區的「儲存」。',
+    'Not saved':
+        '未存檔',
+    'The clip as it is now is not in a file of this name. Ctrl+S saves it.':
+        '目前的音訊還沒存進這個檔名的檔案，按 Ctrl+S 存檔。',
     ' (no crossfade — hard cut)':
         '（無交叉淡化 — 硬切）',
     ' ({} ms crossfade)':
         '（{} ms 交叉淡化）',
     ' · {} marker(s)':
         ' · {} 個標記',
+    ' · {} channels mixed into one{}':
+        ' · {} 個聲道混成 1 個{}',
+    ' · without its markers: {} cannot be read':
+        ' · 沒有載入標記：{} 讀不了',
     'Copied {}s':
         '已複製 {} 秒',
     'Cut {}s{}':
@@ -1423,8 +1445,6 @@ MESSAGES = {
         '{} 無法讀回 — {}',
     'insert silence':
         '插入靜音',
-    '{} could not be read — {}: {}':
-        '{} 無法讀取 — {}: {}',
     'the clipboard came from a recording, which the script cannot read back':
         '剪貼簿來自一段錄音，腳本無法讀回',
     'Levels':
@@ -1433,6 +1453,10 @@ MESSAGES = {
         'true peak',
     'nothing wrong with the recording itself':
         '錄音本身沒有問題',
+    'nothing found in the mix; Check looks at each channel':
+        '混成一個聲道後沒有找到問題，要逐聲道看，用「檢測」',
+    '{} channels mixed into one':
+        '{} 個聲道混成 1 個',
     'true peak {} dBTP — the waveform between the samples is at or above the usual -1 dBTP ceiling, so this can clip on conversion':
         'true peak {} dBTP — 樣本之間的波形達到或超過常見的 -1 dBTP 上限，因此在轉換時可能削波',
     '＋ At playhead':
@@ -1569,7 +1593,7 @@ MESSAGES = {
     'end':
         '終點',
     'Inspect':
-        '檢查',
+        '分析',
     'Waveform':
         '波形',
     'Select all':
@@ -1598,6 +1622,20 @@ MESSAGES = {
         '開啟音訊檔（Ctrl+O）',
     'Undo (Ctrl+Z)':
         '復原（Ctrl+Z）',
+    'Keep the selection':
+        '只留選取',
+    'Crop to selection (Ctrl+T)':
+        '裁切至選取範圍（Ctrl+T）',
+    'Delete the selection':
+        '刪除選取',
+    'Delete (Del)':
+        '刪除（Del）',
+    'From the check, {} of {}: {}':
+        '從檢測過來，第 {} 支，共 {} 支：{}',
+    'Back to the check':
+        '回到檢測',
+    'To check a whole folder of recordings, go to {}.':
+        '要檢查一整個資料夾的錄音，到 {} 那一頁。',
     'Zoom to selection (Ctrl+E)':
         '縮放至選取範圍（Ctrl+E）',
     'Zoom out to whole clip (Ctrl+F)':
@@ -1608,6 +1646,8 @@ MESSAGES = {
         '這台電腦上音訊檔的路徑',
     'Dropping files needs the KudioStudio window; use Open here.':
         '拖放檔案要在 KudioStudio 視窗裡才行，這裡請用「開啟」。',
+    'Dropping files needs the KudioStudio window; choose the recordings with the button here.':
+        '拖放檔案要在 KudioStudio 視窗裡才行，這裡請用按鈕選錄音。',
     'OK':
         '確定',
     'Close':
@@ -1616,8 +1656,8 @@ MESSAGES = {
         '路徑',
     'Save audio as (Ctrl+Shift+S)':
         '另存音訊（Ctrl+Shift+S）',
-    'A desktop workbench for the kudio audio toolkit.':
-        'kudio 音訊工具組的桌面工作台。',
+    'Checks a folder of recordings: which ones have a problem, and at what second.':
+        '檢查一整個資料夾的錄音：哪幾支有問題，在第幾秒。',
     'Close the browser tab to leave; the server stops with Ctrl+C.':
         '要離開請關掉瀏覽器分頁；伺服器用 Ctrl+C 停止。',
     'kudio.vad — mark every span that contains speech':
@@ -1765,6 +1805,8 @@ MESSAGES = {
         '存檔',
     'Bit depth':
         '位元深度',
+    'As the source':
+        '跟來源檔一樣',
     '16-bit PCM':
         '16 位元 PCM',
     '24-bit PCM':
@@ -1787,26 +1829,28 @@ MESSAGES = {
         'Ctrl+= 與 Ctrl+- 逐級調整大小；Ctrl+0 回到 100%。視窗太小、放不下所選的大小時，會放大到放得下為止。',
     "Any installed font; empty is the window's own.":
         '任何已安裝的字型；留空則用視窗原本的字型。',
-    'For figures, times and code; one with digits of even width keeps columns lined up.':
-        '用於數字、時間與程式碼；數字等寬的字型能讓欄位對齊。',
+    'For figures and times; one with digits of even width keeps columns lined up.':
+        '用於數字與時間；數字等寬的字型能讓欄位對齊。',
     'The fade at every cut, paste and inserted silence; 0 is a hard cut.':
         '每次剪下、貼上與插入靜音時接合處的淡化；0 是直接切。',
     'Each step holds a copy of the clip: an hour of 48 kHz mono is 690 MB.':
         '每一步都保留一份音訊副本：一小時 48 kHz 單聲道是 690 MB。',
-    'What Save As writes. FLAC holds no float and gets 24-bit instead.':
-        '另存新檔寫出的格式。FLAC 不能存浮點，改寫成 24 位元。',
+    'What Save As writes. As the source, it is what the file had that was opened; a recording made here and an MP3 become 16-bit. FLAC holds at most 24-bit.':
+        '存檔寫出的格式。「跟來源檔一樣」是開啟的那個檔原本的位元深度；在這裡錄的和 MP3 寫成 16 位元。FLAC 最多 24 位元。',
     'inferno, magma, viridis and cividis are even in lightness from end to end; gray prints.':
         'inferno、magma、viridis 和 cividis 從頭到尾亮度變化均勻；gray 適合列印。',
     'Only when the window is started with no file named.':
         '只在啟動時沒有指定檔案的情況下。',
-    'Off, opening a file, recording, reverting to the original or quitting goes ahead without a question, and edits or recordings not saved are lost.':
-        '關閉後，開啟檔案、錄音、還原為原始音訊或結束程式時不再詢問，還沒存檔的編輯和錄音就沒了。',
+    'Off, opening a file, recording, starting another check or quitting goes ahead without a question. Edits and recordings not saved are lost, and so is what a check has found and no file holds.':
+        '關閉後，開啟檔案、錄音、開始新的檢查或結束程式時不再詢問。還沒存檔的編輯和錄音就沒了，正在跑的檢查找到的、跑完還沒存的結果也是。',
     'Not changed — {}.':
         '沒有變更 — {}。',
     'Settings restored to their defaults.':
         '設定已還原為預設值。',
     'FLAC holds no floating point, so {} was written as 24-bit.':
         'FLAC 不能存浮點，所以 {} 寫成了 24 位元。',
+    'FLAC holds at most 24 bits, so {} was written as 24-bit.':
+        'FLAC 最多存 24 位元，所以 {} 寫成了 24 位元。',
     'Claude':
         'Claude',
     'Ask about this recording':
@@ -1825,8 +1869,8 @@ MESSAGES = {
         '值得留意',
     'Fine':
         '沒問題',
-    'No API key yet. Add yours in Edit → Settings… (Ctrl+,); it stays on this computer.':
-        '還沒有 API 金鑰。到「編輯 → 設定…」（Ctrl+,）加上你的金鑰；金鑰只存在這台電腦上。',
+    'No API key yet. Add yours in File → Settings… (Ctrl+,); it stays on this computer.':
+        '還沒有 API 金鑰。到「檔案 → 設定…」（Ctrl+,）加上你的金鑰；金鑰只存在這台電腦上。',
     'automatic':
         '自動',
     'key':
@@ -1895,8 +1939,8 @@ MESSAGES = {
         '還沒有金鑰。貼上你的金鑰並儲存，或設定 ANTHROPIC_API_KEY。',
     'Asking Claude needs the anthropic package: pip install "anthropic>=2,<3" keyring':
         '要問 Claude 需要 anthropic 套件：pip install "anthropic>=2,<3" keyring',
-    'No API key yet. Add yours in Edit → Settings…':
-        '還沒有 API 金鑰。到「編輯 → 設定…」加上你的金鑰。',
+    'No API key yet. Add yours in File → Settings…':
+        '還沒有 API 金鑰。到「檔案 → 設定…」加上你的金鑰。',
     'Asking Claude …':
         '正在問 Claude…',
     '{} is not available any more; Settings is back on automatic.':
@@ -1917,8 +1961,8 @@ MESSAGES = {
         '金鑰已移除。',
     'The key works: {} models can answer here.':
         '金鑰可以使用：有 {} 個模型能回答。',
-    'The API key was refused, or there is none. Add one in Edit → Settings…':
-        'API 金鑰被拒絕，或是沒有金鑰。請到「編輯 → 設定…」加上金鑰。',
+    'The API key was refused, or there is none. Add one in File → Settings…':
+        'API 金鑰被拒絕，或是沒有金鑰。請到「檔案 → 設定…」加上金鑰。',
     'This key may not use {}.':
         '這把金鑰不能使用 {}。',
     '{} is not available any more.':
@@ -1971,6 +2015,12 @@ MESSAGES = {
         '複製 {}',
     'Copied {}':
         '已複製 {}',
+    'Look':
+        '外觀',
+    'Light':
+        '淺色',
+    'Dark':
+        '深色',
     'Text colour':
         '文字顏色',
     'Standard':
@@ -1981,10 +2031,854 @@ MESSAGES = {
         '暖色',
     'High contrast':
         '高對比',
-    'Brighter text and figures for a dim screen, warmer for the evening, or the most contrast. Warnings keep their red and passes their green.':
-        '螢幕較暗時用更亮的文字與數字，晚上用暖色，或選對比最高的一組。警告的紅色與通過的綠色維持不變。',
+    'Bright stands out more than Standard, Warm is for the evening, and High contrast stands out most. Warnings keep their red and passes their green.':
+        '「明亮」比「標準」清楚，「暖色」適合晚上，「高對比」最清楚。警告的紅色與通過的綠色維持不變。',
+    'As code':
+        '程式寫法',
     'Paste over the selection':
         '貼上並取代選取範圍',
     'Size {} needs a larger window; this one has room for {}.':
         '大小 {} 需要更大的視窗，這個視窗目前只放得下 {}。',
+    'Passed':
+        '通過',
+    'Cannot tell':
+        '看不出來',
+    'Worth a look':
+        '要看一下',
+    'Not usable':
+        '不能用',
+    'Not checked':
+        '沒檢查',
+    'Each recording':
+        '每一支錄音',
+    'Between files':
+        '檔案和檔案之間',
+    'Against a list':
+        '和清單對照',
+    'Needs at least two files.':
+        '至少要有兩個檔案。',
+    'Choose the SHA256 list first.':
+        '請先選 SHA256 清單。',
+    'Not read this time':
+        '這次讀不到',
+    'Could not be read on this computer just now: {}.':
+        '這台電腦這次讀不到：{}。',
+    # the two with a command at the end go by a template of their own: the one for the
+    # reason alone is longer than the one above, and is tried first
+    'Could not be read on this computer just now: {}. Such a file is decoded with audioread and ffmpeg, and audioread is not installed. Install it with: {}.':
+        '這台電腦這次讀不到：{}。這種檔案要靠 audioread 和 ffmpeg 解開，這裡沒有裝 audioread，安裝指令是 {}。',
+    'Sample rate out of range':
+        '取樣率超出範圍',
+    'Its sample rate is {} Hz. Only files from 1,000 to 2,000,000 Hz can be checked here, so the sound was not checked.':
+        '取樣率是 {} Hz，這裡只能檢查 1,000 到 2,000,000 Hz 的檔，所以沒有檢查聲音。',
+    'Will not open':
+        '打不開',
+    'Would not open: {}.':
+        '打不開：{}。',
+    'Would not open: {}. Such a file is decoded with audioread and ffmpeg, and audioread is not installed. Install it with: {}.':
+        '打不開：{}。這種檔案要靠 audioread 和 ffmpeg 解開，這裡沒有裝 audioread，安裝指令是 {}。',
+    'Damaged part-way':
+        '讀到一半就壞了',
+    'Reads as far as {}, and is damaged there.':
+        '讀到 {} 就壞了，後面讀不下去。',
+    'Too large to read':
+        '太大，讀不進來',
+    'There was not enough memory to read it.':
+        '記憶體不夠，讀不進來。',
+    'Nothing in it':
+        '沒有內容',
+    'Shorter than it says':
+        '比記錄的長度短',
+    'Ends at {}, although it is marked as {} long.':
+        '只到 {}，檔案自己記的長度是 {}。',
+    'Longer than it says':
+        '比記錄的長度長',
+    'It is marked as {} long. About {} more follows, and was not looked at.':
+        '檔案自己記的長度是 {}，後面大約還有 {} 沒有檢查。',
+    'Does not say how long it is':
+        '沒有記下長度',
+    'It does not say how long it is, as after a power cut. {} was read here; another program may find nothing in it.':
+        '檔案沒有記下自己的長度，像是錄到一半斷電。這裡讀到 {}，別的程式可能會當成空的。',
+    'Not what its name says':
+        '內容和副檔名不同',
+    'Its name ends in {}, and it holds {}.':
+        '副檔名是 {}，內容是 {}。',
+    'Only ffmpeg could read it':
+        '只有 ffmpeg 讀得到',
+    'It is no regular {} file. Only what ffmpeg could read of it was checked.':
+        '這不是正常的 {} 檔，只檢查了 ffmpeg 讀得出來的部分。',
+    'Silent throughout':
+        '整支沒有聲音',
+    'No sound at all: every sample is zero.':
+        '整支都沒有聲音，樣本全是 0。',
+    'Stuck throughout':
+        '整支停在同一個值',
+    'Nothing was recorded: the value never changes.':
+        '沒有錄到東西，數值從頭到尾都沒有變。',
+    'soundfile does not recognise the format, and it could not be decoded either: the file is damaged, cut short or holds no audio':
+        '檔案壞了、沒有錄完，或裡面不是聲音',
+    'soundfile does not support the encoding, and it could not be decoded either: the file is damaged, cut short or holds no audio':
+        '檔案壞了、沒有錄完，或裡面不是聲音',
+    '{}. Such a file is decoded with audioread and ffmpeg, and audioread is not installed. Install it with: {}':
+        '{}。這種檔案要靠 audioread 和 ffmpeg 解開，這裡沒有裝 audioread，安裝指令是 {}',
+    '{}. Such a file is decoded with ffmpeg, and audioread found none: install ffmpeg and put it on the PATH':
+        '{}。這種檔案要靠 ffmpeg 解開，這裡找不到，請安裝 ffmpeg 並加進 PATH',
+    'soundfile does not recognise the format':
+        'soundfile 認不出這個格式',
+    'soundfile does not support the encoding':
+        'soundfile 不支援這種編碼',
+    'it is not a valid {} file ({})':
+        '這不是正常的 {} 檔，{}',
+    'format not recognised':
+        '認不出格式',
+    'it is not a valid {} file: {}':
+        '這不是正常的 {} 檔，{}',
+    'Format not recognised.':
+        '認不出格式。',
+    'soundfile found no MP3 frame in it':
+        '裡面找不到 MP3 的資料',
+    'the reason is not clear':
+        '原因不明',
+    'it is damaged, or stored in a way not read here':
+        '檔案壞了，或存成這裡讀不了的格式',
+    'no such file':
+        '找不到檔案',
+    'no samples came out of it':
+        '一個樣本都讀不出來',
+    'Permission denied':
+        '沒有權限，或正被別的程式使用',
+    'No such file or directory':
+        '找不到檔案',
+    'There are no samples in the file.':
+        '檔案裡一個樣本都沒有。',
+    'Damaged samples':
+        '樣本損壞',
+    'Samples that are not numbers (NaN or infinite): {}.':
+        '有 {} 個樣本不是數字（NaN 或無限大）。',
+    'This check ended in an error.':
+        '這項檢查出錯了，沒有結果。',
+    'There was not enough memory for this check.':
+        '記憶體不夠，這項檢查沒有做完。',
+    'Not run, because some samples are not numbers.':
+        '有些樣本不是數字，所以沒有做這項檢查。',
+    'Not run, because no sound could be read from the file.':
+        '這支檔讀不到聲音，所以沒有做這項檢查。',
+    'Stopped before this was done: {}.':
+        '還沒做「{}」就停了。',
+    'Stopped before these were done: {} and {}.':
+        '還沒做「{}」和「{}」就停了。',
+    'Something found, but stopped before this was done: {}.':
+        '有找到東西，但還沒做「{}」就停了。',
+    'Something found, but stopped before these were done: {} and {}.':
+        '有找到東西，但還沒做「{}」和「{}」就停了。',
+    'Nothing found, but stopped before this was done: {}.':
+        '沒有找到東西，但還沒做「{}」就停了。',
+    'Nothing found, but stopped before these were done: {} and {}.':
+        '沒有找到東西，但還沒做「{}」和「{}」就停了。',
+    'Level and quality':
+        '音量和音質',
+    'Too quiet, clipped (flattened at full scale), two channels that cancel, the high band missing, too few bits, mostly silence, a waveform off centre. A recording that was clipped and then turned down is not found.':
+        '太小聲、破音（削波）、兩個聲道互相抵銷、高頻被切掉、位元數不夠、大部分是靜音、波形偏一邊。破音之後又調小聲的看不出來。',
+    'Samples flattened at full scale: {}, {}% of all.':
+        '削波：有 {} 個樣本頂到滿刻度被壓平，占全部的 {}%。',
+    'Quiet but for a few moments':
+        '只有一小段有聲音',
+    'Very quiet but for a few moments: the rest is at {} dBFS or less.':
+        '除了很短的時間，其他都很小聲，音量在 {} dBFS 以下。',
+    'The two channels cancel':
+        '兩個聲道互相抵銷',
+    'The two channels are each other upside down: mixed to one, hardly anything is left.':
+        '兩個聲道的波形上下顛倒，混成單聲道會幾乎沒有聲音。',
+    'High band left out by the format':
+        '壓縮時切掉的高頻',
+    'Nothing above {} Hz, as an MP3, OGG or M4A leaves it out to save space.':
+        '{} Hz 以上沒有聲音，MP3、OGG 和 M4A 存檔時本來就會切掉。',
+    'Over full scale':
+        '超過滿刻度',
+    'Goes {} dB over full scale, and clips once it is saved in 16 or 24 bits.':
+        '超過滿刻度 {} dB，存成 16 或 24 位元就會削波。',
+    'Right under full scale':
+        '緊貼滿刻度',
+    'The loudest sample is at {} dBFS, right under full scale.':
+        '最大聲的地方是 {} dBFS，緊貼著滿刻度。',
+    'Very quiet':
+        '很小聲',
+    'Very quiet: the loudest sample is at {} dBFS.':
+        '很小聲：最大聲的地方只有 {} dBFS。',
+    'Off centre':
+        '波形偏離中心',
+    'The waveform is off centre by {}% of full scale.':
+        '波形偏離中心，偏了滿刻度的 {}%。',
+    'High band missing':
+        '高頻被切掉',
+    'Nothing above {} Hz, where {} Hz would fit.':
+        '{} Hz 以上是空的，這個取樣率可以錄到 {} Hz。',
+    'High band made up':
+        '高頻是假的',
+    'Above {} Hz there is only a mirror image of what is under it.':
+        '{} Hz 以上只是下面那一段的鏡像。',
+    'Too few bits':
+        '位元數不夠',
+    'The samples use only {} bits.':
+        '樣本實際只用到 {} 位元。',
+    'Mostly silence':
+        '大部分是靜音',
+    '{}% of it is silence.':
+        '有 {}% 是靜音。',
+    'Loud and quiet alike':
+        '大小聲差不多',
+    'The loud and the quiet moments are only {} dB apart: a lot of noise, or a steady sound.':
+        '大聲和小聲的地方只差 {} dB：雜音很多，或本來就是持續的聲音。',
+    'Samples in a row that clip':
+        '連續幾個樣本算削波',
+    'Every channel in full (slower)':
+        '每個聲道都細看（較慢）',
+    'The band, the bits, the pauses and the noise of each channel too, and not of the loudest alone.':
+        '頻寬、位元數、靜音和雜音也每個聲道各看一次，不只看最大聲的那個。',
+    'Only {} samples, too few to tell whether the high band is there.':
+        '只有 {} 個樣本，太短，看不出高頻有沒有被切掉。',
+    'Dropouts and silent channels':
+        '斷掉、沒聲音的聲道',
+    'A stretch where every sample is the same (silence left on purpose counts too), or a channel that is dead, far too quiet or gone before the end. Gaps shorter than the setting are not listed: a recorder can lose as little as 10 ms, so set it lower to find those. Up to 2 s of blank where the file begins or ends is only a note. Pauses that are nothing but zeros, as after noise reduction, are one note, and a gap that falls into such a pause is counted with them. An MP3 or OGG lets the sound run into a gap, so a short one is missed there. A hole filled with a copy of the sound before it is not found, nor one in a file that was saved with dither afterwards.':
+        '有一段完全沒有聲音（刻意留的靜音也會算），或某個聲道沒有聲音、特別小聲、錄到一半就沒了。比設定短的空白不會列。錄音時掉一小段可能只有 10 毫秒，要抓就把設定調小。開頭和結尾 2 秒以內的空白只附註。降噪過的錄音，停頓本來就全是 0，只記一條附註；剛好斷在這種停頓裡的也算在那一條，不會列成要看一下。MP3 和 OGG 會把旁邊的聲音帶進空白裡，短的空白看不出來。用前面的聲音補起來的洞找不到，斷掉之後又加過抖動（dither）再存檔的也找不到。',
+    'Gap':
+        '空白',
+    'Nothing for {} s: every sample there is zero.':
+        '有 {} 秒完全沒有聲音，樣本全是 0。',
+    'Stuck':
+        '卡住',
+    'Stuck for {} s: the value never changes there.':
+        '卡住 {} 秒，那一段的數值完全沒有變。',
+    'Short blank at the start or end':
+        '開頭或結尾有一小段空白',
+    'Long blank at the start or end':
+        '開頭或結尾空了很久',
+    'Blank for {} s, where the file begins or ends.':
+        '檔案的開頭或結尾有 {} 秒是空白。',
+    'Blank pauses':
+        '空白的停頓',
+    'Pauses that are blank, as after noise reduction or in 8 bits: {}. The longest is {} s long, at {}.':
+        '有 {} 個停頓完全空白，降噪過或 8 位元的錄音會這樣。最長的有 {} 秒，在 {}。',
+    'Goes quiet before the end':
+        '錄到一半就沒聲音',
+    'From {} on there is hardly anything: {} dB under what was before.':
+        '從 {} 到結尾幾乎沒有聲音，比前面小 {} dB。',
+    'Dead channel':
+        '聲道沒有聲音',
+    'Nothing in this channel: the value never changes.':
+        '這個聲道沒有聲音，數值從頭到尾都沒有變。',
+    'Channel far too quiet':
+        '聲道特別小聲',
+    'This channel is {} dB quieter than the rest.':
+        '這個聲道比其他聲道小聲 {} dB。',
+    'Too quiet to tell':
+        '太安靜，看不出來',
+    'Too quiet to tell whether anything dropped out. Places: {}.':
+        '太安靜，有 {} 個地方分不出有沒有斷掉。',
+    'Shortest gap':
+        '最短的空白',
+    'A microphone always hisses, so a value that stays put this long usually means that no samples arrived.':
+        '麥克風一定有底噪，樣本這麼久都不變，通常是沒有收到聲音。',
+    'Quieter than the rest by':
+        '比其他聲道小聲',
+    'How far under the median of the other channels a channel has to be. There is no standard to go by; 40 dB is where I started.':
+        '要比其他聲道的中位數低多少才算。這沒有標準可以查，40 dB 是我先定的。',
+    'Recording format':
+        '錄音格式',
+    'Channels, sample rate, sample format and length, against what you fill in. An OGG that was cut short does not show it anywhere else: fill in the shortest length.':
+        '聲道數、取樣率、樣本格式、長度，和你填的比。剪斷的 OGG 在別的地方看不出來，要填「長度最短」才抓得到。',
+    'Channels: {}, not {}.':
+        '有 {} 個聲道，不是 {} 個。',
+    'Is at {} Hz, not {} Hz.':
+        '取樣率是 {} Hz，不是 {} Hz。',
+    'Sample format':
+        '樣本格式',
+    'Is stored as {}, not as {}.':
+        '存成 {}，不是 {}。',
+    'Too short':
+        '太短',
+    'Is {} s long, shorter than {} s.':
+        '長 {} 秒，不到 {} 秒。',
+    'Too long':
+        '太長',
+    'Is {} s long, longer than {} s.':
+        '長 {} 秒，超過 {} 秒。',
+    'any':
+        '不限',
+    '8-bit':
+        '8 位元',
+    '16-bit':
+        '16 位元',
+    '24-bit':
+        '24 位元',
+    '32-bit':
+        '32 位元',
+    'Shortest length':
+        '長度最短',
+    'Longest length':
+        '長度最長',
+    '64-bit float':
+        '64 位元浮點',
+    'mu-law':
+        'μ-law',
+    'Steady tones and hum':
+        '固定頻率的雜音',
+    'Mains hum, whines and whistles. Only a note, since a machine or an instrument is meant to have them. A tone has to go on for 3 seconds, or all through a shorter file, or a voice would be one too. The columns Lines and Comb have every line that stands out, so there can be numbers in them and no note.':
+        '電源哼聲、嗡嗡聲、嘯叫。只附註，因為機器和樂器本來就會有。一個音要持續 3 秒以上，不到 3 秒的檔要從頭到尾都有，不然人聲也會算進來。表格的「窄頻線」和「梳狀」兩欄是全部突出的線，所以可能有數字而沒有附註。',
+    'Hum':
+        '哼聲',
+    'Steady tones: {}, all multiples of {} Hz.':
+        '有 {} 個固定的音，都是 {} Hz 的倍數。',
+    'Steady tones':
+        '固定的音',
+    'Steady tones: {}, the clearest at {} Hz.':
+        '有 {} 個固定的音，最明顯的在 {} Hz。',
+    'Possible speech':
+        '可能有人講話',
+    'Picks out recordings to listen to. Knocks, and a machine that cycles, can pass for speech. Whispers are missed, and so are voices under a louder background. A long file is judged in pieces of up to a minute: a little talk that falls across two of them can be missed, and so can voices that fill one without a pause.':
+        '只是線索，要自己聽過。敲擊聲和一下開一下關的機器也會像人聲。耳語抓不到，被背景的聲音蓋過去的人聲也抓不到。長的檔切成一分鐘以內的小段來看，幾句話剛好跨在兩段的交界，或人聲從頭到尾佔滿一段、完全沒有停頓時，可能報不到。',
+    'Someone may be talking: {}% of that stretch sounds like speech, against {}% for a steady sound with the same spectrum.':
+        '可能有人講話：這一段有 {}% 像人聲，同樣頻譜的持續聲音只有 {}%。',
+    'Silero VAD is not installed.':
+        '這台電腦沒有裝 Silero VAD。',
+    'Too short to tell':
+        '太短，看不出來',
+    'Too short to tell whether anyone talks.':
+        '太短，看不出有沒有人講話。',
+    'Judged by':
+        '用什麼判斷',
+    'Do neighbouring files join':
+        '前後檔接不接得起來',
+    'For one recording cut into files. Two that follow each other are compared when their names differ only by the last number or, in names with a time, by the time. Takes recorded one at a time do not join. A pass is no proof: with 9 ms gone at 16 kHz it shows in fewer than three of ten seams in speech, and in none in white noise. A whole file that is missing in between shows no better, and a number that is left out is not told.':
+        '一次錄音切成很多檔時用。前後相鄰、檔名只差最後一個數字的，才會拿來比；檔名裡有時間的，只能差時間。一支一支分開錄的本來就接不起來。通過不代表沒有掉東西：取樣率 16 kHz 的檔少了 9 毫秒，語音裡看得出來的不到三成，白噪音完全看不出來。中間少了一整支也一樣，檔名跳號不會提醒。',
+    'Does not carry on':
+        '接不起來',
+    'Does not carry on from the end of {}.':
+        '和 {} 的結尾接不起來。',
+    'Begins with a repeat':
+        '開頭重複',
+    'Begins with samples that {} ended on.':
+        '開頭的樣本，{} 的結尾已經有了。',
+    'Nothing to hold it against':
+        '前一個檔沒辦法比',
+    'Comes after {}, which could not be used, so there was nothing to compare.':
+        '前一個檔 {} 有問題，沒辦法比。',
+    'At another rate':
+        '取樣率不同',
+    'Comes after {}, which is at another sample rate.':
+        '前一個檔 {} 的取樣率不同，沒辦法比。',
+    'Nothing to go by':
+        '沒有線索',
+    'Too short or too quiet to tell whether it carries on from {}.':
+        '太短或太安靜，看不出和 {} 接不接得起來。',
+    'Nothing to compare':
+        '沒有可以比的檔',
+    'Nothing was compared: no two files that follow each other have names that differ only by the last number or a time.':
+        '什麼都沒比：前後相鄰的檔，名字沒有只差最後一個數字或時間的。',
+    'Repeated passages':
+        '重複的片段',
+    'What is there twice: a file that is a copy of another, or a passage that is also in another file or comes back in the same one, because it was pasted in or written again. A copy of a whole file is found however short it is, and a passage when it is at least as long as set here. A copy that was made louder or quieter, resampled, or saved as MP3 is not found, nor a passage that repeats in only some of the channels. In a recording so quiet that most samples are zero, passages are missed.':
+        '找出現兩次的東西：整支檔和別支一模一樣，或是有一段在別支檔裡也有、在同一支裡又出現一次，像是貼進去的，或是同一段寫了兩次。整支一樣的不管多短都找得到；裡面的一段，至少要有這裡設定的長度才找得到。調過音量、換過取樣率、存成 MP3 的複製找不到，只有一部分聲道重複的也找不到。錄音小聲到大部分樣本都是 0 的時候，裡面的一段會漏掉。',
+    'Shortest passage':
+        '最短的片段',
+    'A copy of a whole file is found however short it is.':
+        '整支一樣的檔，不管多短都找得到。',
+    'Copy of another file':
+        '整支和別的檔一樣',
+    'The same as {}, sample for sample.':
+        '整支和 {} 一模一樣。',
+    'Also in another file':
+        '別的檔裡也有',
+    'The {} s from {} on are also in {}, from {} on.':
+        '有 {} 秒（從 {} 起）在 {} 裡也有，那邊從 {} 起。',
+    'Twice in the file':
+        '同一支裡重複',
+    'The {} s from {} on are the same as those from {} on.':
+        '有 {} 秒（從 {} 起）和 {} 起的那一段一樣。',
+    'Only compared as a whole: {} samples are too few to look for a passage in.':
+        '只有 {} 個樣本，太短，只比了整支是不是一樣。',
+    'Not at this sample rate':
+        '取樣率不合',
+    'Only compared as a whole: at {} Hz, passages of {} s cannot be looked for.':
+        '取樣率是 {} Hz，沒辦法找 {} 秒的片段，只比了整支是不是一樣。',
+    'Changed or gone':
+        '變過或不見了',
+    'Has changed or gone since it was read, so no passage was looked for in it.':
+        '讀過之後變過或不見了，沒有找裡面的片段。',
+    'Too long to look through':
+        '太長，沒找裡面的片段',
+    'Too long, so it was only compared as a whole. A WAV or FLAC of any length is looked through if its header has the right length.':
+        '太長，只比了整支是不是一樣。WAV 和 FLAC 只要檔頭的長度寫對，不管多長都會找裡面的片段。',
+    'Changed since the list':
+        '檔案有沒有變過',
+    'Every file against a list of SHA256 sums made earlier, by KudioStudio or sha256sum.':
+        '和之前存的 SHA256 清單比，KudioStudio 或 sha256sum 存的都可以。',
+    'Changed':
+        '變過了',
+    "Not what it was: its SHA256 is not the list's.":
+        '內容變過了，SHA256 和清單裡的不一樣。',
+    'Not in the list':
+        '清單裡沒有',
+    'Is not in the list.':
+        '清單裡沒有這個檔。',
+    'Several of that name':
+        '有好幾個同名的檔',
+    '{} files here are called {}, and the list does not tell which is which, so this one may have changed.':
+        '這裡有 {} 個檔叫 {}，清單分不出是哪一個，所以看不出這個檔有沒有變過。',
+    'In the list and not here':
+        '清單裡有，這裡沒有',
+    'May have changed':
+        '可能變過',
+    'The list has this name with another SHA256: the file may have changed, or be another one of that name.':
+        '清單裡有這個檔名，但 SHA256 不同：可能變過，也可能是另一支同名的檔。',
+    '{} is in the list and not here.':
+        '清單裡有 {}，這裡找不到。',
+    'Under another name in the list':
+        '在清單裡是別的名字',
+    'The same as {} in the list, under another name or in another folder.':
+        '和清單裡的 {} 內容相同，名字或位置不同。',
+    'In the list and not chosen':
+        '清單裡有，這次沒選',
+    'In the list and here, but not chosen: {}.':
+        '清單裡另外有 {} 個檔還在，只是這次沒有選。',
+    'Lines not understood':
+        '看不懂的行',
+    'Lines with a SHA256 that are not understood: {}.':
+        '清單裡有 {} 行寫了 SHA256，但看不懂是哪個檔。',
+    'SHA256 list':
+        'SHA256 清單',
+    'The SHA256 list':
+        'SHA256 清單',
+    'no list chosen':
+        '還沒選清單',
+    'Fill in at least one of these first.':
+        '請先至少填一項。',
+    'The SHA256 list could not be opened.':
+        'SHA256 清單打不開。',
+    'No line with a SHA256 in that list is understood.':
+        '那份清單裡有 SHA256，但看不懂是哪個檔的。',
+    'The SHA256 list cannot be read as text.':
+        '那份 SHA256 清單讀不出文字。',
+    'There is no SHA256 sum in that list.':
+        '那份清單裡沒有 SHA256。',
+    "kudio's rules":
+        'kudio 的規則',
+    'Silero VAD':
+        'Silero VAD',
+    'kudio goes by rules, a short frame at a time. Silero VAD is a trained model, and slower.':
+        'kudio 照規則一小段一小段判斷；Silero VAD 是訓練過的模型，比較慢。',
+
+    # the page of the checks
+    'Choose the recordings first.':
+        '先選錄音。',
+    'Tick at least one check first.':
+        '至少先勾一項檢測。',
+    "Stopped before this file's turn.":
+        '停止的時候還沒輪到這個檔。',
+    'None of the chosen checks applies to this file.':
+        '勾選的檢測都不適用這個檔。',
+    '{} files are not looked at.':
+        '不檢查 {} 檔。',
+    'Not found: moved or renamed, perhaps, or on a drive that is not connected.':
+        '找不到，可能移走或改名了，或是那個磁碟沒有接上。',
+    'This folder would not open, so nothing in it was checked.':
+        '這個資料夾打不開，裡面的檔都沒有檢查。',
+    'No recordings were found here.':
+        '這裡沒有找到錄音檔。',
+    'Files that are not in the list, because the run was stopped before their turn: {}.':
+        '有 {} 個檔在停止的時候還沒輪到，不在清單裡。',
+    'All that were checked':
+        '檢查過的全部',
+    'Anything found, or not clear':
+        '有問題或看不出來',
+    'The file itself':
+        '檔案本身',
+    '{} more like it, not listed one by one.':
+        '還有 {} 個一樣的，沒有一個一個列出來。',
+    'The file is not there any more: moved or renamed, perhaps.':
+        '找不到這個檔，可能移走或改名了。',
+    'It could not be read: no permission, or another program has it open.':
+        '沒辦法讀這個檔：沒有權限，或別的程式正在用它。',
+    'The file is only {} s long now and does not get this far.':
+        '這個檔現在只有 {} 秒，沒有這個位置了。',
+    'There was not enough memory to read this stretch.':
+        '記憶體不夠，讀不了這一段。',
+    'It could not be read.':
+        '讀不到這個檔。',
+    'Figures of every file, and of each folder (CSV)':
+        '每個檔和每個資料夾的數值（CSV）',
+    'Everything that was found (CSV)':
+        '找到的每一個問題（CSV）',
+    'SHA256 list, to see later whether a file has changed':
+        'SHA256 清單，以後可以查檔案有沒有變過',
+    'Saving the results …':
+        '正在儲存檢查結果 …',
+    'Stopped before it was saved.':
+        '還沒存完就停止了，什麼都沒有存。',
+    'No permission to write in that folder.':
+        '沒有權限寫進那個資料夾。',
+    'It could not be saved in that folder.':
+        '沒辦法存進那個資料夾。',
+    'This is no saved set of checks.':
+        '這不是存下來的檢測組合。',
+    'This set of checks is from a newer KudioStudio.':
+        '這份檢測組合是比較新的 KudioStudio 存的。',
+    'The file could not be opened.':
+        '這個檔打不開。',
+    'It could not be saved there.':
+        '沒辦法存在那裡。',
+    'There is no check called {} here, so it was left out.':
+        '這一版沒有叫 {} 的檢測，這一項略過。',
+    '{} works another way now than when this set was saved, so it can find other things.':
+        '「{}」的算法在存了這份組合之後改過，找到的可能不一樣。',
+    '{} has no setting called {} here, so it was left out.':
+        '「{}」沒有叫 {} 的設定，這一項略過。',
+    '{}: {} cannot be {} here, so it is {}.':
+        '「{}」的「{}」不能是 {}，改用 {}。',
+    'What was set for {} is not understood, so it was left out.':
+        '看不懂 {} 算什麼，這一項略過。',
+    '{} cannot be saved here, so it was left out.':
+        '這一版沒辦法存 {}，這一項略過。',
+    '{} has to be one of {}':
+        '{} 要從這幾個裡選：{}',
+    'Edit one file':
+        '單檔編輯',
+    'Stop the recording first: it would pick up what is played on that page.':
+        '請先停止錄音，不然那一頁播的聲音會錄進去。',
+    'Save the results…':
+        '存成檔案…',
+    'Check a lot of recordings':
+        '檢查一批錄音',
+    'Which files have something wrong, and at what second: click a line and hear it. The files are only read.':
+        '哪幾支有問題、在第幾秒，點一下就聽得到。只會讀取，不會改到任何錄音。',
+    'No recordings chosen yet':
+        '還沒選錄音',
+    'Choose a folder, or drop one on the window. The folders inside it are checked too.':
+        '選一個資料夾，或把資料夾拖進視窗。裡面的子資料夾也會檢查。',
+    'Choose a folder…':
+        '選資料夾…',
+    'Choose another…':
+        '換一個…',
+    'Something else…':
+        '其他…',
+    'A folder…':
+        '資料夾…',
+    'The Files list':
+        '檔案清單',
+    'The open file':
+        '開著的檔案',
+    'Type a path or a pattern…':
+        '輸入路徑或萬用字元…',
+    'A folder of recordings to check':
+        '選要檢查的資料夾',
+    'Check these recordings':
+        '檢查這些錄音',
+    'Choose':
+        '選擇',
+    'A folder, a file, or a pattern: D:\\rec\\*_s1.wav':
+        '資料夾、檔案或萬用字元，例如 D:\\rec\\*_s1.wav',
+    'Listing the files…':
+        '正在列檔…',
+    'Listing the files: {} so far':
+        '正在列檔，目前 {} 個',
+    'There are no recordings in it.':
+        '裡面沒有錄音檔。',
+    '1 recording':
+        '1 支錄音',
+    '{} recordings':
+        '{} 支錄音',
+    '{} of sound':
+        '共 {}',
+    '1 second':
+        '1 秒',
+    '{} seconds':
+        '{} 秒',
+    '{} min':
+        '{} 分鐘',
+    '{} h {} min':
+        '{} 小時 {} 分鐘',
+    'with the folders inside':
+        '含子資料夾',
+    'As it is on disk: what has not been saved is not in it.':
+        '檢查的是硬碟上的檔，還沒存的編輯不算在內。',
+    '{} more will not be checked: {}':
+        '另外有 {} 個 {} 檔不會檢查',
+    'Not found, of what was chosen: {}':
+        '選的裡面有 {} 個找不到',
+    'Folders that would not open: {}':
+        '有 {} 個資料夾打不開',
+    'Nothing to check in: {}':
+        '有 {} 個來源裡沒有錄音檔',
+    'Left out: {}. The window could not tell where it is on disk, so choose it with the button here.':
+        '少了 {}：視窗查不出它在磁碟上的哪裡，請用這裡的按鈕選。',
+    'Left out: {} and {} more. The window could not tell where they are on disk, so choose them with the button here.':
+        '少了 {} 和另外 {} 個：視窗查不出它們在磁碟上的哪裡，請用這裡的按鈕選。',
+    'Open the files without checking':
+        '不檢查，直接放進單檔編輯',
+    'Checks: {} chosen':
+        '檢測：已選 {} 項',
+    'Click one to see what it finds, what it misses, and its settings.':
+        '點一項，右邊是它找什麼、抓不到什麼，和可以調的設定。',
+    'Click a check on the left. What it finds, what it misses and its settings come here.':
+        '點左邊的一項檢測，這裡會寫它找什麼、抓不到什麼，和可以調的設定。',
+    'Show less':
+        '收起',
+    'Open a set…':
+        '載入組合…',
+    'Save the set…':
+        '存組合…',
+    'Sets of checks (*.json)':
+        '檢測組合 (*.json)',
+    'Save this set of checks':
+        '儲存這份檢測組合',
+    'Open a set of checks':
+        '載入檢測組合',
+    'Saved as {}.':
+        '已存成 {}。',
+    '{} is open.':
+        '已載入 {}。',
+    'Settings for {}':
+        '{}的設定',
+    'Save the paths in the set too':
+        '組合裡也存路徑',
+    'The folder that was chosen, and where the SHA256 list is. Those often have your own name in them.':
+        '選的資料夾，和 SHA256 清單的位置。路徑裡常常有你的名字。',
+    'Whether it opens, breaks off, or has no sound at all. This is always looked at.':
+        '打不打得開、有沒有斷掉、是不是完全沒有聲音。這一項一定會看。',
+    'Slower':
+        '較慢',
+    'Ticked and set as they were last time.':
+        '檢測和設定照上次的填好了。',
+    'Back to the defaults':
+        '回到預設',
+    'Checking {}':
+        '正在檢查 {}',
+    'So far {}':
+        '已經過了 {}',
+    'About {} to go':
+        '大概還要 {}',
+    'Found so far':
+        '目前找到',
+    '{} not usable':
+        '{} 支不能用',
+    '{} worth a look':
+        '{} 支要看一下',
+    'Not the final count.':
+        '還不是最後的數字。',
+    'Not the final count. The checks between files ({}) run last, and can add to it.':
+        '還不是最後的數字。檔案和檔案之間的檢測（{}）排在最後才跑，跑完可能會再多。',
+    'What has been checked is kept. The files whose turn had not come are listed as not checked.':
+        '做完的會留著。沒輪到的檔會列在「沒檢查」，一支一行。',
+    '1 check: {}.':
+        '1 項檢測：{}。',
+    '{} checks: {}.':
+        '{} 項檢測：{}。',
+    'Saved in {} at the end.':
+        '跑完存進 {}。',
+    'Nothing is saved at the end; the results are looked at here.':
+        '跑完不存檔，結果在畫面上看。',
+    'Heard':
+        '聽過',
+    'Seen':
+        '看過',
+    '{} gone through, {} to go':
+        '看過 {} 支，還有 {} 支',
+    'All {} gone through':
+        '{} 支都看過了',
+    'What each of these makes of the file':
+        '找到這些的時候，檔案算什麼',
+    'The results go by it at once, with nothing to run again.':
+        '改了結果馬上跟著變，不用重跑。',
+    'Files to save: {}':
+        '存成檔案：{} 種',
+    'Files to save: none, only look at it here':
+        '存成檔案：不存，只在畫面上看',
+    'In {}, once all of it is checked':
+        '全部檢查完就存進 {}',
+    'They can be saved afterwards too, with nothing to run again.':
+        '檢查完再存也可以，不用重跑。',
+    'The folder to save in':
+        '存到哪個資料夾',
+    'no folder chosen':
+        '還沒選資料夾',
+    'To check the list with sha256sum -c or a program like it, save it in the folder of the recordings and run it there: the names in it are relative to that folder.':
+        '要用 sha256sum -c 這類程式核對，就把清單存在錄音的資料夾裡，並在那裡執行。檔名是相對路徑，從那個資料夾算起。',
+    'Choose the folder to save in first.':
+        '請先選要存到哪個資料夾。',
+    'Start checking':
+        '開始檢查',
+    'Back to the results':
+        '回到結果',
+    'The files are only read. Nothing in them is changed.':
+        '只會讀取，不會改到任何錄音。',
+    'the results are saved as well':
+        '結果會存成檔案',
+    'nothing saved, only looked at here':
+        '結果只在畫面上看',
+    'File {} of {}':
+        '第 {} 支，共 {} 支',
+    '; ':
+        '，',
+    ', ':
+        '、',
+    '{} passed':
+        '{} 支通過',
+    '{} not clear':
+        '{} 支看不出來',
+    '{} not checked':
+        '{} 個沒檢查',
+    '1 file checked':
+        '檢查了 1 支',
+    '{} files checked':
+        '檢查了 {} 支',
+    '1 check':
+        '1 項檢測',
+    '{} checks':
+        '{} 項檢測',
+    'took {}':
+        '花了 {}',
+    'stopped before the end':
+        '中途停止',
+    'stopped before the end, not finished: {}':
+        '中途停止，沒做完：{}',
+    'Saved in {}: {}.':
+        '已存進 {}：{}。',
+    'The names in it start from {}.':
+        '裡面的檔名從 {} 算起。',
+    'What was found':
+        '檢查結果',
+    '1 file could not be read when it was checked, so it is not in the SHA256 list: {}.':
+        '有 1 支在檢查的時候讀不到，所以不在 SHA256 清單裡：{}。',
+    '{} files could not be read when they were checked, so they are not in the SHA256 list: {}.':
+        '有 {} 支在檢查的時候讀不到，所以不在 SHA256 清單裡：{}。',
+    '1 file could not be read just now, so it is not in the SHA256 list: {}.':
+        '有 1 支現在讀不到，所以不在 SHA256 清單裡：{}。',
+    '{} files could not be read just now, so they are not in the SHA256 list: {}.':
+        '有 {} 支現在讀不到，所以不在 SHA256 清單裡：{}。',
+    '1 file has changed since it was checked: {}.':
+        '有 1 支在檢查之後改過：{}。',
+    '{} files have changed since they were checked: {}.':
+        '有 {} 支在檢查之後改過：{}。',
+    '1 file is not where it was any more: {}.':
+        '有 1 支現在找不到：{}。',
+    '{} files are not where they were any more: {}.':
+        '有 {} 支現在找不到：{}。',
+    '{} and {} more':
+        '{}，還有 {} 支',
+    'What is saved is what was found when they were checked.':
+        '存下來的是檢查那時候的結果。',
+    'What is saved is what was found when they were checked. The SHA256 list leaves them out.':
+        '存下來的是檢查那時候的結果，SHA256 清單裡沒有這幾支。',
+    'Check another folder…':
+        '檢查另一個資料夾…',
+    'Change the checks':
+        '改檢測',
+    'Save the results':
+        '儲存檢查結果',
+    'Not about any one file':
+        '不屬於某一個檔',
+    'There is nothing to play here.':
+        '這一列沒有聲音可以播。',
+    "Can't play":
+        '不能播',
+    'each with its reason':
+        '每一個都寫了原因',
+    '↑ ↓ the line above and below; Space plays and stops':
+        '↑ ↓ 換上一列、下一列，空白鍵播放和停止',
+    'Click a heading to sort by it, and again to turn the order round. Click a line to look at it and to hear it, as in the list.':
+        '點欄位標題就依那一欄排序，再點一次順序反過來。點一列和在清單上點一樣。',
+    'In a file with more than one channel, measured on the average of the channels: {}.':
+        '不只一個聲道的檔，這是各聲道平均後的數值：{}。',
+    'In a file with more than one channel, these are of the average of the channels: {}. Clipped counts every channel.':
+        '不只一個聲道的檔，這幾欄是各聲道平均後的數值：{}。「削波」每個聲道都看，加在一起算。',
+    '1 more place':
+        '另外 1 處',
+    '{} more places':
+        '另外 {} 處',
+    '{} more in this file, which are only counted':
+        '這個檔還有 {} 處，只算了數量',
+    'List':
+        '清單',
+    'Table':
+        '數值表格',
+    'What was measured in each file, a line for each. A click on a heading sorts by it, and a second click turns the order round.':
+        '每支檔量到的數值，一支一列。點欄位標題就依那一欄排序，再點一次順序反過來。',
+    'No file is long enough for a spectrum.':
+        '沒有夠長、可以算頻譜的檔。',
+    'This needs the check called Level and quality.':
+        '要勾「音量和音質」這項檢測才有。',
+    'None of the checks that ran measures anything to draw.':
+        '這次勾的檢測沒有可以畫的數值。',
+    'Click a file to look at it and to hear it. Shaded: a gap, where at least a whole take and two seconds are missing. Ringed: a file with something found in it.':
+        '點一支檔，看它的圖、聽它的聲音。陰影：空檔，至少少了一整支檔而且超過兩秒。加框：有發現的檔。',
+    'Whole file':
+        '整支',
+    'First 60 s':
+        '開頭 60 秒',
+    'This file has changed since it was checked. What is shown and played is the file as it is now.':
+        '這個檔在檢查之後改過。下面看到、聽到的是它現在的樣子。',
+    'Click a line to look at its place in the file and to hear it.':
+        '點一列，看那個位置的圖，聽那一段聲音。',
+    'Details':
+        '詳細',
+    'There is nothing to play through on this computer right now, so ▶ makes no sound. The picture is still there to look at.':
+        '這台電腦現在沒有播放裝置，按 ▶ 不會有聲音。圖照常可以看。',
+    'It would not play. Check the speakers or headphones and press ▶ again.':
+        '播不出來。檢查喇叭或耳機，再按一次 ▶。',
+    'Press ▶ to play.':
+        '按 ▶ 播放。',
+    'All channels averaged':
+        '各聲道平均',
+    'Left channel':
+        '左聲道',
+    'Right channel':
+        '右聲道',
+    'Channel {}':
+        '第 {} 聲道',
+    'The channel that is shown and played':
+        '要看、要聽的聲道',
+    'Hear the other file':
+        '聽另一個檔',
+    'Back to the first file':
+        '回到原本的檔',
+    'From 1 s before it':
+        '從前 1 秒開始播',
+    'Only the first 60 s':
+        '只播開頭 60 秒',
+    '◀ Previous':
+        '◀ 上一個',
+    'Next ▶':
+        '下一個 ▶',
+    'The line above (↑)':
+        '上一列（↑）',
+    'The line below (↓)':
+        '下一列（↓）',
+    'Edit this file':
+        '到單檔編輯',
+    'Open the file for editing, with this place selected':
+        '開這個檔來編輯，並選好這個位置',
+    'Play or stop (Space)':
+        '播放或停止（空白鍵）',
+    'All files (*.*)':
+        '所有檔案 (*.*)',
+    'Audio files (*.wav;*.flac;*.ogg;*.mp3;*.aiff;*.aif)':
+        '音訊檔 (*.wav;*.flac;*.ogg;*.mp3;*.aiff;*.aif)',
+    'Audio (*.wav;*.flac;*.mp3;*.ogg;*.aiff;*.aif)':
+        '音訊檔 (*.wav;*.flac;*.mp3;*.ogg;*.aiff;*.aif)',
+    'FLAC (*.flac)':
+        'FLAC 檔 (*.flac)',
+    'AIFF (*.aiff;*.aif)':
+        'AIFF 檔 (*.aiff;*.aif)',
+    'Manifest (*.json)':
+        'Manifest (*.json)',
+    'JSON (*.json)':
+        'JSON 檔 (*.json)',
+    'CSV (*.csv)':
+        'CSV 檔 (*.csv)',
+    'Audacity labels (*.txt)':
+        'Audacity 標籤 (*.txt)',
+    'Labels (*.txt;*.tsv;*.json)':
+        '標記檔 (*.txt;*.tsv;*.json)',
+    'SHA256 lists (*.sha256;*.txt)':
+        'SHA256 清單 (*.sha256;*.txt)',
 }

@@ -1,8 +1,8 @@
 ---
 description: >-
-  KudioStudio is a desktop window over the kudio audio toolkit: open a clip,
-  look at it, edit it, denoise it, measure it and build datasets from it, with
-  the kudio call behind each panel shown as you go.
+  KudioStudio goes through a folder of recordings and says which ones have a
+  problem and at what second, lets you hear it with a click, and opens the
+  file for editing.
 hide:
   - navigation
 ---
@@ -11,15 +11,15 @@ hide:
 
 ![KudioStudio](assets/banner.webp)
 
-KudioStudio is a desktop workbench for [kudio](https://pypi.org/project/kudio/),
-my Python toolkit for speech audio. Open a clip, look at it, change it, measure
-it and build a dataset from it, without writing a script first. The panels run
-documented kudio functions, and each one shows the call its controls make. That
-line is written to be read; what an edit records is the exact call, with the
-seed a random effect actually drew and the full path of any file it reads, so
-whatever you settle on here carries straight over to code.
+KudioStudio goes through a folder of recordings and says which ones have a
+problem and at what second. Click a line to hear it.
 
-![The KudioStudio window](images/main.png){ .shot }
+It is for folders too large to listen to from end to end, such as a day of
+recordings or the clips a model is to be trained on. The files are only read.
+Whatever could not be checked is listed with the reason, so that nothing is
+taken for good because nobody mentioned it.
+
+![The results: what was found on the left, the second it was found at on the right](images/main.png){ .shot }
 
 ## Install
 
@@ -29,26 +29,63 @@ kudiostudio
 ```
 
 It needs Python 3.10 or newer. [Getting started](getting-started.md) lists the
-extras and what Linux needs, and walks through a first session from opening a
-file to saving it.
+extras and what Linux needs, and walks through checking a folder and then
+working on one file.
 
-## The panels
+## Checking a folder
 
-The rail on the right of the window holds one tool per panel:
+1. Drop the folder on the window. The folders inside it are read too.
+2. Press **Start checking**. Four of the eight checks are ticked. The others are
+   in the same list, and a click on one shows its settings.
+3. Click a line of the list, and press ++arrow-down++ for the next. Each one
+   plays from a second before the place to 15 seconds after it, or until you
+   press ++space++.
+
+| Check | What it finds | Ticked at first |
+|---|---|---|
+| [Level and quality](checks.md#level-and-quality) | clipping, a level that is far too low, a high band that is missing, too few bits, mostly silence | yes |
+| [Dropouts and silent channels](checks.md#dropouts-and-silent-channels) | gaps of zeros, a value that got stuck, a channel with nothing in it, sound that stops before the end | yes |
+| [Recording format](checks.md#recording-format) | files whose channels, sample rate, sample format or length differ from what you fill in |  |
+| [Steady tones and hum](checks.md#steady-tones-and-hum) | mains hum, a whine or a whistle, with its frequency | yes |
+| [Possible speech](checks.md#possible-speech) | where somebody may be talking, for you to listen to |  |
+| [Do neighbouring files join](checks.md#do-neighbouring-files-join) | a long recording cut into files that do not carry on from one another |  |
+| [Repeated passages](checks.md#repeated-passages) | copies of whole files, and passages that are there twice | yes |
+| [Changed since the list](checks.md#changed-since-the-list) | files that are not what they were when a SHA256 list was made |  |
+
+**Possible speech** only points at places to listen to. I set the limits on
+clean and noisy recordings of speech (824 of each, from the VoiceBank-DEMAND
+test set) and on faults I made by program, not on faults of real recorders.
+[The eight checks](checks.md) has what each check misses and what it reports
+when nothing is wrong.
+
+The results can be saved as CSV files: one with a line per finding, one with
+the figures of every recording and one with those of each folder. A SHA256 list
+can be saved too, to see later whether a file has changed. [Checking
+recordings](panels/survey.md) goes through all of the page.
+
+## Once something is found
+
+**Edit this file** opens the recording at that place on the **Edit one file**
+page. The panels there run documented functions of
+[kudio](https://pypi.org/project/kudio/), my Python toolkit for speech audio,
+and each one shows the call its controls make. An edit records the exact call,
+with the seed a random effect drew and the full path of any file it reads, so
+what you settle on carries over to code.
+
+![One file: the waveform, the spectrogram and the tools](images/edit.png){ .shot }
 
 | Panel | What it is for | kudio behind it |
 |---|---|---|
 | [Inspect](panels/inspect.md) | the analysis view's settings, the selection, and the Levels readout | `STFT`, `melspectrogram`, `mfcc`, `audio_report`, `loudness_over_time`, `true_peak` |
+| [Metrics](panels/metrics.md) | what is wrong with a recording when there is no reference, and scores when there is | `audio_report`, `tonal_lines`, `srmr`, `wada_snr`, `dnsmos`, `find_delay`, `eval_metrics`, `pesq`, `snr`, `si_sdr`, `segmental_snr`, `llr`, `itakura_saito`, `cepstral_distance`, `wss`, `fw_segmental_snr`, `lsd`, `composite`, `ncm`, `csii` |
+| [Pitch](panels/pitch.md) | the f0 contour over the spectrogram, and the voiced spans as markers | `f0` |
 | [Effects](panels/effects.md) | one effect at a time on the selection or the whole clip, heard before it is applied | `kudio.effects`, `rir`, `apply_rir`, `rt60` |
 | [Enhance](panels/enhance.md) | seven statistical denoisers over four noise estimators, `trad_enhance`, a wavelet filter, and learned models | `spectral_enhance`, `trad_enhance`, `wavelet_low_pass_filter`, kudioenhance |
 | [Compare](panels/compare.md) | the seven statistical denoisers, the four noise estimators or the whole grid on the same clip, ranked, with a learned model as one more row if you give it one; each row is a click from your ears | `compare_enhancers` |
 | [Record](panels/record.md) | a fixed-length take, or one that runs until you stop it, drawn as it arrives | `record`, `StreamRecorder`, `SpectrogramStream`, `StreamEnhancer` |
 | [Synthesize](panels/synthesize.md) | a noisy dataset from a clean folder and a noise folder, rooms and phone lines included | `Synthesizer` |
 | [Manifest](panels/manifest.md) | that dataset read back: missing files, and the noise × SNR coverage | `load_manifest` |
-| [Pitch](panels/pitch.md) | the f0 contour over the spectrogram, and the voiced spans as markers | `f0` |
-| [Metrics](panels/metrics.md) | what is wrong with a recording when there is no reference, and scores when there is | `audio_report`, `tonal_lines`, `srmr`, `wada_snr`, `dnsmos`, `find_delay`, `eval_metrics`, `pesq`, `snr`, `si_sdr`, `segmental_snr`, `llr`, `itakura_saito`, `cepstral_distance`, `wss`, `fw_segmental_snr`, `lsd`, `composite`, `ncm`, `csii` |
 | [Batch](panels/batch.md) | a whole folder converted, normalised, denoised or given a reverberant copy, with a report of the files that missed | `convert_folder`, `enhance_folder`, `rir`, `apply_rir` |
-| [Survey](panels/survey.md) | every file of a folder checked, as a table to sort and filter; the folders' spectra laid over each other, and the takes on a timeline with their gaps | `audio_report`, `tonal_lines`, `speech_ratio` |
 
 ## Where to go next
 
@@ -58,8 +95,21 @@ The rail on the right of the window holds one tool per panel:
 
     ---
 
-    Installing, the extras, the command line, and a first session from
-    opening a file to saving it.
+    Installing, the extras, the command line, and a first session: a folder
+    checked, then one file.
+
+-   __[Checking recordings](panels/survey.md)__
+
+    ---
+
+    Choosing the checks, going through what was found, the table and the
+    charts, and saving the results.
+
+-   __[The eight checks](checks.md)__
+
+    ---
+
+    What each one finds, what gets past it, and what its limits were set on.
 
 -   __[The window](window.md)__
 

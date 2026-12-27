@@ -71,13 +71,16 @@ Dropping a file on the page says:
 Dropping files needs the KudioStudio window; use Open here.
 ```
 
+On the **Check** page it ends in *choose the recordings with the button here*.
+
 A browser does not tell a page where on disk a dropped file is, and the
-program opens files by their path. Use **Open** (++ctrl+o++) instead.
+program opens files by their path. Use **Open** (++ctrl+o++) on the **Edit one
+file** page, and **Choose a folder…** or **Something else…** on the other.
 
 The open and save dialogs are the window's own, so in a tab each one becomes a
 box asking for a path, with `Path of an audio file on this computer` in it.
 It takes one path at a time: to put several files in **Files**, open them one
-after another.
+after another, or type a folder or a pattern such as `D:\rec\*.wav`.
 
 **File → Quit** (++ctrl+q++) answers:
 
@@ -86,8 +89,8 @@ Close the browser tab to leave; the server stops with Ctrl+C.
 ```
 
 Closing the tab leaves the program running; ++ctrl+c++ in its terminal stops
-it. Like closing the window, it waits for a running job to finish first, and
-says so in the terminal and the status bar:
+it, and asks nothing: a check of a folder is stopped where it is, and any other
+job is waited for, which the terminal and the status bar say:
 
 ```text
 Stopping when Batch finishes — a running job cannot be stopped half-way. Ctrl+C again stops now, with the job unfinished.
@@ -101,22 +104,34 @@ Batch run stopped half-way leaves its output tree half-written.
 ### A file that will not open
 
 ```text
-Could not open clip.m4a — AudioIOError: Could not load audio file: … (… Format not recognised.)
+Would not open: it is not a valid .wav file (format not recognised). · take.wav was not opened
 ```
+
+The line says what is wrong and then which file it was. With several opened at
+once it ends in `; others in the Files list: …`, and those can be chosen there.
+
+| The line says | What it is |
+|---|---|
+| `Would not open: it is not a valid … file (…).` | something else under the name of an audio file, or a file that lost its beginning |
+| `Would not open: it is damaged, or stored in a way not read here.` | a file that was cut off or overwritten, or an encoding soundfile does not have |
+| `Reads as far as …, and is damaged there.` | sound up to that time and nothing readable after it |
+| `There are no samples in the file.` | an empty file, such as a recorder leaves when it never got to write |
+| `Could not be read on this computer just now: …` | nothing against the file. Another program may have it locked, its drive may be gone, or it needs a program that is not here; the reason follows the colon |
 
 Files are read with soundfile, which handles WAV, FLAC, OGG, MP3 and AIFF,
 among others, and those are what the open dialog lists. M4A, which is AAC, is
-not one of them; chosen under `All files (*.*)` or dropped on the window, it
-fails like this. So does a file that is damaged, or named `.wav` without being
-one.
-
-Convert it to WAV or FLAC with another program and open that.
+decoded with audioread and ffmpeg, and the line says which of the two is
+missing: `pip install "kudio[compressed]"` installs audioread, while ffmpeg is
+a program of its own and has to be on the PATH. Without them, convert the file
+to WAV or FLAC with another program and open that. A [check](panels/survey.md)
+of a folder leaves M4A out even with both of them, and lists it as not checked.
 
 ### Starting from clean settings
 
 The window remembers the language, the analysis view and its settings, the
-folders you last opened and saved in, the file last open, and everything in
-[Settings](window.md#settings). They are in one small JSON file:
+folders you last opened and saved in, the file last open, the checks of your
+last run and how they were set, and everything in [Settings](window.md#settings).
+They are in one small JSON file:
 
 - Windows: `%APPDATA%\Kudio\KudioStudio\window.json`
 - elsewhere: `$XDG_CONFIG_HOME/Kudio/KudioStudio/window.json`, or
@@ -349,7 +364,7 @@ registered, when building it raises, or when its id will not do. The icon
 fails when `icon_svg` is not valid SVG, when it comes with no `icon` name, or
 when that name is a built-in icon's. The id fails when there is none, when it
 is already on the rail, Inspect's `inspect` included, or when it is
-`markers`, which the window's own commands use:
+`markers` or `options`, which the window's own commands use:
 
 ```text
 Plugin spectra was left out — ValueError: its id 'inspect' is already on the rail

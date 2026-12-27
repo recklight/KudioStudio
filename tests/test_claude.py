@@ -245,7 +245,7 @@ def test_without_a_key_nothing_is_asked(studio, client):
     said = _said(studio)
     studio.call("claude.ask")
     assert not studio.jobs.running() and not client.sent
-    assert said[-1] == "No API key yet. Add yours in Edit → Settings…"
+    assert said[-1] == "No API key yet. Add yours in File → Settings…"
 
 
 def test_without_the_sdk_the_panel_says_what_to_install(monkeypatch):

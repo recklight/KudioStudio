@@ -8,6 +8,9 @@
 // preview(on). A change of language mounts it again, in the new one; what
 // it keeps in `ctx.memory` survives that.
 //
+// *pages* are the tools that have a page of the window instead: to select one of
+// them changes to it, and the tool in the panel column stays there.
+//
 // A panel whose results need more room than the panel column -- a set of
 // plots, a large table -- can put a view of its own over the stage with
 // `ctx.view.show(title, node, { onClose })` and take it away with
@@ -64,7 +67,8 @@ class PanelView {
 }
 
 export class Panels {
-  constructor({ apply, status, state }) {
+  constructor({ apply, status, state, pages = {} }) {
+    this.pages = pages;           // id -> what changes to its page
     this.apply = apply;           // takes a state a command returned
     this.status = status;         // a line for the status bar
     this.getState = state;        // the latest window state
@@ -81,7 +85,7 @@ export class Panels {
     const rail = $("rail");
     rail.replaceChildren();
     this.entries.forEach((entry, index) => {
-      if (index === 1 || (entry.extra && !this.entries[index - 1].extra)) {
+      if (entry.extra && !this.entries[index - 1].extra) {
         rail.append(Object.assign(document.createElement("div"), { className: "rule" }));
       }
       const button = document.createElement("button");
@@ -97,6 +101,7 @@ export class Panels {
   }
 
   async select(id) {
+    if (this.pages[id]) { await this.pages[id](); return; }
     const entry = this.entries.find((e) => e.id === id) || this.entries[0];
     this.current = entry.id;
     for (const button of $("rail").querySelectorAll("button")) {

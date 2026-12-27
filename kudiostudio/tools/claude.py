@@ -353,7 +353,7 @@ def said(error: Exception, model: str) -> ClaudeError:
     name = type(error).__name__
     if isinstance(error, (anthropic.AuthenticationError, anthropic.CredentialsError)):
         return ClaudeError("The API key was refused, or there is none. Add one in "
-                           "Edit → Settings…")
+                           "File → Settings…")
     if isinstance(error, anthropic.PermissionDeniedError):
         return ClaudeError(f"This key may not use {model}.")
     if isinstance(error, anthropic.NotFoundError):

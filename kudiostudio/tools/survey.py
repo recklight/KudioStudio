@@ -1,11 +1,7 @@
 # -*- coding: utf-8 -*-
-"""A whole folder's health at once: `kudio.audio_report` on every file.
-
-The Metrics panel inspects the clip that is open. A corpus of a few
-thousand takes needs the same check on each, laid out as a table that sorts
-and filters, so that the clipped ones, the band-limited ones or the ones
-with a hum can be picked out and opened one by one. Three columns go past
-what `audio_report` says:
+"""What is measured across a whole folder of recordings, beside what
+`kudio.audio_report` says of each: the rows of the table and of `survey.csv`,
+and three measures that go past the report.
 
 * **Lines.** `kudio.tonal_lines`: how many narrowband lines stand 20 dB
   above their surroundings, and the comb they make, if any. Not a finding of
@@ -25,8 +21,7 @@ what `audio_report` says:
   of the one to the first of the next, against the steps inside the end of
   the first, and whether the next one opens by repeating the end of the
   first. A clean cut carries on near x1; a jump or a repeat means samples
-  were lost or written twice. Takes recorded one at a time do not join, so
-  the check is off unless asked for.
+  were lost or written twice. Takes recorded one at a time do not join.
 
 Two views go across the files rather than down the table. The folder
 spectra average each folder's takes, so that two classes of recording, or
@@ -41,27 +36,19 @@ Nothing here touches the files.
 from __future__ import annotations
 
 import calendar
-import csv
 import importlib.util
-import logging
 import math
-import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 import kudio
-
-log = logging.getLogger(__name__)
-
-#: clip_run choices: three is audio_report's own; two and one match tools
-#: that count shorter runs, or every sample at full scale
-CLIP_RUNS = (3, 2, 1)
 
 #: the band the voice share is judged on, where speech is
 VOICE_BAND = (100.0, 4000.0)
@@ -193,6 +180,14 @@ def _silero_model():
     return load_silero_vad(onnx=False)
 
 
+def silero_steps(sr: int) -> Tuple[int, int]:
+    """How many steps up and down bring *sr* to 16 kHz: exact for any rate audio is
+    recorded at, and within 1 in 100,000 for the rest, whose own steps would
+    need a filter of hundreds of megabytes."""
+    ratio = Fraction(SILERO_RATE, int(sr)).limit_denominator(100_000)
+    return ratio.numerator, ratio.denominator
+
+
 def silero_ratio(y: np.ndarray, sr: int) -> float:
     """The share of *y* Silero VAD calls speech: *y* brought to 16 kHz,
     band-passed to VOICE_BAND, scaled to an RMS of SILERO_LEVEL, and scored
@@ -201,9 +196,7 @@ def silero_ratio(y: np.ndarray, sr: int) -> float:
     import torch
     from scipy.signal import butter, resample_poly, sosfiltfilt
 
-    common = math.gcd(int(sr), SILERO_RATE)
-    x = resample_poly(np.asarray(y, dtype=np.float64), SILERO_RATE // common,
-                      int(sr) // common)
+    x = resample_poly(np.asarray(y, dtype=np.float64), *silero_steps(sr))
     if len(x) < SILERO_WINDOW:
         return math.nan
     x = sosfiltfilt(butter(4, VOICE_BAND, "bandpass", fs=SILERO_RATE, output="sos"), x)
@@ -226,55 +219,10 @@ def voice_share(y: np.ndarray, sr: int, detector: str = "kudio") -> Tuple[float,
         return silero_ratio(y, sr), silero_ratio(scrambled(y), sr)
     if detector != "kudio":
         raise ValueError(f"no voice detector {detector!r}")
-    kwargs = {"band": VOICE_BAND} if sr / 2 > VOICE_BAND[0] else {}
+    low, high = VOICE_BAND
+    kwargs = {"band": (low, min(high, sr / 2))} if sr / 2 > low else {}
     return (kudio.speech_ratio(y, sr, **kwargs),
             kudio.speech_ratio(scrambled(y), sr, **kwargs))
-
-
-def survey_file(path: str, *, clip_run: int = 3, lines: bool = True, voice: bool = False,
-                detector: str = "kudio") -> Tuple[SurveyRow, Optional[np.ndarray]]:
-    """The row for *path*, and its samples for the join with the next file;
-    a row with *error* set when the file will not load, or holds nothing the
-    measures can take, as one with no samples in it."""
-    row = SurveyRow(path=str(path), folder=str(Path(path).parent))
-    try:
-        return row, _measure(row, clip_run, lines, voice, detector)
-    except Exception as e:  # noqa: BLE001 - one bad file is a row, not a stop
-        log.debug("survey: %s", path, exc_info=True)
-        row.error = f"{type(e).__name__}: {e}"
-        return row, None
-
-
-def _measure(row: SurveyRow, clip_run: int, lines: bool, voice: bool,
-             detector: str) -> np.ndarray:
-    """Fill *row* in from its file, and return the file's samples."""
-    row.modified = os.stat(row.path).st_mtime
-    y, sr = kudio.file_load(row.path, sr=None, mono=True)
-    y = np.asarray(y, dtype=np.float32)
-    row.sr, row.seconds = int(sr), len(y) / sr
-    report = kudio.audio_report(y, sr, clip_run=clip_run)
-    row.peak_dbfs = report.peak_dbfs
-    row.rms_dbfs = report.rms_dbfs
-    row.clipped = int(report.clipped_samples)
-    row.full_scale = int(report.full_scale_samples)
-    row.grid_bits = float(report.grid_bits)
-    row.band_limited = bool(report.band_limited)
-    row.band_edge_hz = float(report.band_edge_hz)
-    row.source_rates = tuple(report.source_rates)
-    row.problems = list(report.problems())
-    finite = not report.non_finite_samples
-    if lines and finite:
-        found = kudio.tonal_lines(y, sr)
-        row.lines = len(found.lines)
-        if found.strongest is not None:
-            row.strongest_hz = found.strongest.hz
-        if found.combs:
-            row.comb_hz = found.combs[0].fundamental_hz
-    if voice and finite and len(y) >= sr // 10:
-        row.voice, row.voice_control = voice_share(y, sr, detector)
-    if finite:
-        row.spectrum = take_spectrum(y, sr)
-    return y
 
 
 def take_spectrum(y: np.ndarray, sr: int) -> Optional[np.ndarray]:
@@ -325,44 +273,22 @@ def join(previous: np.ndarray, following: np.ndarray) -> Tuple[float, bool]:
     jump = abs(float(following[0]) - float(previous[-1]))
     ratio = jump / typical if typical > 0 else float("nan")
     head = np.asarray(following[:REPEAT_SAMPLES])
-    repeats = False
-    if len(head) == REPEAT_SAMPLES and np.any(head != head[0]):
-        window = np.asarray(previous[-min(len(previous), REPEAT_WINDOW):])
-        # every start where the first sample matches, narrowed sample by
-        # sample: exact, and never more than one pass over the candidates
-        found = np.flatnonzero(window[:len(window) - REPEAT_SAMPLES + 1] == head[0])
-        for k in range(1, REPEAT_SAMPLES):
-            if not found.size:
-                break
-            found = found[window[found + k] == head[k]]
-        repeats = bool(found.size)
+    repeats = bool(len(head) == REPEAT_SAMPLES and np.any(head != head[0])
+                   and places(previous, head).size)
     return ratio, repeats
 
 
-def run_survey(files: Sequence[str], *, clip_run: int = 3, lines: bool = True,
-               voice: bool = False, detector: str = "kudio", seams: bool = False,
-               progress: Optional[Callable[[int, int, str], None]] = None,
-               stop: Optional[Callable[[], bool]] = None) -> List[SurveyRow]:
-    """Every file of *files*, in order. The join is taken between neighbours
-    in the same folder at the same rate."""
-    rows: List[SurveyRow] = []
-    last: Optional[Tuple[str, int, np.ndarray]] = None
-    for i, path in enumerate(files):
-        if stop is not None and stop():
+def places(previous: np.ndarray, head: np.ndarray) -> np.ndarray:
+    """Where in the last REPEAT_WINDOW samples of *previous* the samples of *head* are."""
+    window = np.asarray(previous[-min(len(previous), REPEAT_WINDOW):])
+    # every start where the first sample matches, narrowed sample by
+    # sample: exact, and never more than one pass over the candidates
+    found = np.flatnonzero(window[:max(len(window) - len(head) + 1, 0)] == head[0])
+    for k in range(1, len(head)):
+        if not found.size:
             break
-        if progress is not None:
-            progress(i, len(files), Path(path).name)
-        row, y = survey_file(path, clip_run=clip_run, lines=lines, voice=voice,
-                             detector=detector)
-        if seams and y is not None and len(y):
-            if last is not None and last[0] == row.folder and last[1] == row.sr:
-                row.join_ratio, row.repeats = join(last[2], y)
-            # the end of this file is all the next one needs
-            last = (row.folder, row.sr, y[-4 * 1024 * 1024:])
-        elif y is None:
-            last = None
-        rows.append(row)
-    return rows
+        found = found[window[found + k] == head[k]]
+    return found
 
 
 def matches(row: SurveyRow, which: str) -> bool:
@@ -478,7 +404,8 @@ class FolderSpectrum:
 
     folder: str
     sr: int
-    files: int
+    #: the takes that are in it
+    paths: List[str]
     freqs: np.ndarray
     #: dB re full scale per Hz
     db: np.ndarray
@@ -491,19 +418,19 @@ def folder_spectra(rows: Sequence[SurveyRow], statistic: str = "mean") -> List[F
     dB in each bin, the typical take, which one loud take cannot move."""
     if statistic not in ("mean", "median"):
         raise ValueError(f"statistic is mean or median, got {statistic!r}")
-    groups: Dict[Tuple[str, int], List[np.ndarray]] = {}
+    groups: Dict[Tuple[str, int], List[SurveyRow]] = {}
     for row in rows:
         if row.spectrum is not None and not row.error:
-            groups.setdefault((row.folder, row.sr), []).append(row.spectrum)
+            groups.setdefault((row.folder, row.sr), []).append(row)
     out = []
-    for (folder, sr), spectra in groups.items():
-        stack = np.vstack(spectra).astype(np.float64)
+    for (folder, sr), takes in groups.items():
+        stack = np.vstack([row.spectrum for row in takes]).astype(np.float64)
         floor = np.finfo(np.float64).tiny
         if statistic == "mean":
             db = 10.0 * np.log10(np.maximum(stack.mean(axis=0), floor))
         else:
             db = np.median(10.0 * np.log10(np.maximum(stack, floor)), axis=0)
-        out.append(FolderSpectrum(folder, sr, len(spectra),
+        out.append(FolderSpectrum(folder, sr, [row.path for row in takes],
                                   np.fft.rfftfreq(SPECTRUM_SIZE, 1.0 / sr), db))
     return out
 
@@ -526,12 +453,21 @@ def name_time(path: str, pattern: str = TIME_PATTERN) -> float:
     return whole + (parts[6] / 1000.0 if len(parts) > 6 else 0.0)
 
 
+def _written(row: SurveyRow) -> Optional[datetime]:
+    """When *row*'s file was written, on this computer's clock; None where that is not
+    known, or no date here: Windows has none before 1970."""
+    try:
+        return datetime.fromtimestamp(row.modified)
+    except (OSError, OverflowError, ValueError):        # ValueError: nan as well
+        return None
+
+
 def _clock_of_modified(row: SurveyRow) -> float:
     """When *row*'s take began on the same clock as name_time: the time
     the file was written, which is when the take ended, less its length."""
-    if math.isnan(row.modified):
+    local = _written(row)
+    if local is None:
         return math.nan
-    local = datetime.fromtimestamp(row.modified)
     end = calendar.timegm(local.timetuple()) + local.microsecond / 1e6
     return end - row.seconds
 
@@ -616,30 +552,18 @@ CSV_FIELDS = ("path", "folder", "sr", "seconds", "peak_dbfs", "clipped", "full_s
               "repeats", "problems", "error", "rms_dbfs", "modified")
 
 
-def write_csv(rows: Sequence[SurveyRow], path: str) -> None:
-    with open(path, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.writer(f)
-        w.writerow(CSV_FIELDS)
-        for r in rows:
-            w.writerow([r.path, r.folder, r.sr, f"{r.seconds:.3f}", r.peak_dbfs, r.clipped,
-                        r.full_scale, r.grid_bits, r.band_limited, r.band_edge_hz,
-                        " ".join(map(str, r.source_rates)), r.lines, r.strongest_hz,
-                        r.comb_hz, r.voice, r.voice_control, r.join_ratio, r.repeats,
-                        " | ".join(r.problems), r.error, r.rms_dbfs,
-                        "" if math.isnan(r.modified)
-                        else datetime.fromtimestamp(r.modified).isoformat(timespec="seconds")])
+def csv_line(r: SurveyRow) -> List[object]:
+    """*r* in the order of CSV_FIELDS."""
+    written = _written(r)
+    return [r.path, r.folder, r.sr, f"{r.seconds:.3f}", r.peak_dbfs, r.clipped,
+            r.full_scale, r.grid_bits, r.band_limited, r.band_edge_hz,
+            " ".join(map(str, r.source_rates)), r.lines, r.strongest_hz,
+            r.comb_hz, r.voice, r.voice_control, r.join_ratio, r.repeats,
+            " | ".join(r.problems), r.error, r.rms_dbfs,
+            written.isoformat(timespec="seconds") if written else ""]
 
 
-def write_summary(rows: Sequence[SurveyRow], path: str) -> None:
-    lines = folder_summary(rows)
-    with open(path, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.DictWriter(f, ["folder", "files", "failed", *FILTERS])
-        w.writeheader()
-        w.writerows(lines)
-
-
-__all__ = ["CLIP_RUNS", "COLUMNS", "FILTERS", "SurveyRow", "survey_file", "run_survey",
-           "join", "matches", "cells", "sort_rows", "folder_summary", "write_csv",
-           "write_summary", "scrambled", "voice_share", "take_spectrum", "band_level",
+__all__ = ["COLUMNS", "FILTERS", "SurveyRow", "join", "matches", "cells", "sort_rows",
+           "folder_summary", "scrambled", "voice_share", "take_spectrum", "band_level",
            "FolderSpectrum", "folder_spectra", "name_time", "Timeline", "timeline",
            "timeline_value", "TIME_PATTERN", "TIMELINE_METRICS", "SPECTRUM_SIZE"]

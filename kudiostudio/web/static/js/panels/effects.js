@@ -11,7 +11,7 @@ export async function mount(root, ctx) {
   memory.values ??= {};                       // effect -> its controls' values
   memory.effect ??= info.effects[0];
 
-  const box = ui.section("kudio.effects");
+  const box = ui.section("Choose an effect", { tip: "kudio.effects" });
   const top = ui.form();
   top.row("Effect", ui.select(info.effects, { value: memory.effect, onChange: (v) => choose(v) }));
   const paramsHolder = document.createElement("div");
@@ -27,7 +27,7 @@ export async function mount(root, ctx) {
   const apply = ui.button("Apply", { primary: true, onClick: () => run("apply") });
   const undo = ui.button("Undo", { onClick: () => ctx.window("undo") });
   const revert = ui.button("Revert to original", {
-    onClick: async () => { if (await ctx.dialogs.confirmRevert(ctx.state())) ctx.window("revert"); },
+    onClick: () => ctx.window("revert"),
   });
 
   box.body.append(top.el, paramsHolder, extra, call, ui.buttons(preview, apply, undo, revert));
@@ -88,7 +88,7 @@ export async function mount(root, ctx) {
   function refreshCall() {
     clearTimeout(timer);
     timer = setTimeout(async () => {
-      call.text = await ctx.call("call_text", [current, values()]).catch(() => "");
+      await call.ask(ctx.call("call_text", [current, values()]));
       if (previewing) startPreview();
     }, 120);
   }

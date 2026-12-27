@@ -20,7 +20,7 @@ export async function mount(root, ctx) {
   memory.sort ??= null;               // [column, descending], or null for the default
 
   // ---------------------------------------------------------- the set-up
-  const setup = ui.section("kudio.compare_enhancers");
+  const setup = ui.section("Compare ways of denoising", { tip: "kudio.compare_enhancers" });
   const form = ui.form();
   const reference = ui.select(info.references, { value: memory.reference, translate: true,
                                                  onChange: (v) => { memory.reference = v; sync(); } });
@@ -224,9 +224,8 @@ export async function mount(root, ctx) {
     // holding it at one value would be a contradiction
     method.disabled = sweep.value !== info.sweeps[1];
     noise.disabled = sweep.value !== info.sweeps[0];
-    ctx.call("call_text", [sweep.value, method.value, noise.value, reference.value,
-                           metrics.value, runDir.value])
-      .then((text) => { call.text = text; }).catch(() => {});
+    call.ask(ctx.call("call_text", [sweep.value, method.value, noise.value, reference.value,
+                                    metrics.value, runDir.value]));
   }
 
   function show(next) {

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The dark theme and the marks: stylesheets with nothing left undefined,
+"""The colours and the marks: stylesheets with nothing left undefined,
 icons the page can draw, the application's own in every size the taskbar
 asks for, one for every tool on the rail, and calls that are as monospace
 as they claim."""
@@ -51,11 +51,24 @@ def test_every_placeholder_is_filled():
         # var(--x, 66%) carries its own fallback, and is left out here
         for prop in re.findall(r"var\((--[\w-]+)\)", text):
             read.setdefault(prop, name)
-        # the plots take their colours from the root element as they draw
-        for prop in re.findall(r"getPropertyValue\(\s*[\"'](--[\w-]+)[\"']", text):
-            read.setdefault(prop, name)
-    assert "--base" in read and "--wave" in read
+        # the plots read theirs off the root element, from a list of names
+        for names in re.findall(r"for \(const name of \[([^\]]*)\]\)[^;]*css\(", text):
+            for colour in re.findall(r'"([\w-]+)"', names):
+                read.setdefault(f"--{colour}", name)
+    assert "--base" in read and "--wave" in read and "--playhead" in read
     assert {prop: name for prop, name in read.items() if prop not in defined} == {}
+
+
+def test_the_charts_go_through_every_folder_colour():
+    """chart.js starts over after the last one, and has the count written out."""
+    chart = (server.STATIC / "js" / "chart.js").read_text(encoding="utf-8")
+    count = int(re.search(r"^const SERIES_COLORS = (\d+);", chart, flags=re.M).group(1))
+    css = server.theme_css()
+    for look in theme.TEXT_SETS:
+        colours = theme.in_look("SERIES_COLORS", look)
+        assert count == len(set(colours)), look
+        assert f"--series-{count}: {colours[-1]};" in css
+    assert f"--series-{count + 1}:" not in css
 
 
 def test_every_mark_the_page_names_is_a_drawable_icon():
@@ -156,17 +169,37 @@ def test_the_page_sits_on_the_theme_s_base_and_keeps_a_font_to_fall_back_on():
         "the platform's own font stays last in the list"
 
 
+def test_an_edge_under_the_mouse_has_one_colour():
+    """EDGE_HOVER, wherever it is: a button, a box to type in, a box to tick, the
+    Play button of a line."""
+    under = re.findall(r"^([^{}\n]*:hover[^{}\n]*)\{[^}]*border-color: ([^;]+);", _stylesheets(), re.M)
+    plain = {head.strip(): colour for head, colour in under
+             if not re.search(r"ghost|primary|\.on\b|picked|recording", head)}
+    assert len(plain) == 4 and set(plain.values()) == {"var(--edge-hover)"}
+
+
+def test_figures_keep_their_columns():
+    """The face of the figures is not fixed pitch, so .mono asks it for digits
+    of one width; a machine without the faces named gets its own."""
+    css = _stylesheets()
+    assert _font_list(css, "--font-mono")[-1] == "sans-serif"
+    rule = re.search(r"\.mono \{([^}]*)\}", css).group(1)
+    assert "font-family: var(--font-mono);" in rule
+    assert "font-variant-numeric: tabular-nums;" in rule
+
+
 def test_a_call_is_set_in_a_fixed_pitch_face():
     """``monospace`` alone is fixed pitch in a browser, so it ends the list;
     the names before it are the faces it should look like."""
     css = _stylesheets()
-    assert _font_list(css, "--font-mono")[-1] == "monospace"
-    assert re.search(r"\.mono \{[^}]*font-family: var\(--font-mono\)", css)
+    assert _font_list(css, "--font-code")[-1] == "monospace"
     # every panel's call comes from ui.callText, the status bar's is in the page
     ui = (server.STATIC / "js" / "ui.js").read_text(encoding="utf-8")
     page = (server.STATIC / "index.html").read_text(encoding="utf-8")
     assert 'el("code", "call-text mono")' in ui
     assert 'class="call mono" id="call-hint"' in page
-    # and no rule of the calls' own sets another face over .mono
-    for rule in re.findall(r"\.call(?:-text)?\s*\{([^}]*)\}", css):
-        assert not re.search(r"\bfont(-family)?\s*:", rule), rule
+    # both rules set that face over .mono's
+    rules = re.findall(r"^\.call(?:-text)?\s*\{([^}]*)\}", css, flags=re.M)
+    assert len(rules) == 2
+    for rule in rules:
+        assert re.search(r"\bfont:[^;]* var\(--font-code\);", rule), rule

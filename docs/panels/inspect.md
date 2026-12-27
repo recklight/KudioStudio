@@ -1,9 +1,9 @@
 # Inspect
 
-The first tool on the rail, and the one the window opens with. It sets how the
-analysis image is computed, shows the selection as numbers, and reads the
-levels of the clip: what it peaks at, how loud it is, and what is wrong with
-the recording itself.
+The first tool on the rail, and the one **Edit one file** opens with. It sets
+how the analysis image is computed, shows the selection as numbers, and reads
+the levels of the clip: what it peaks at, how loud it is, and what is wrong
+with the recording itself.
 
 ## The analysis image
 
@@ -126,9 +126,9 @@ Under the figures go the problems with the recording itself. These are the
 ones that quietly waste a dataset:
 
 ```text
-· 4692 samples clipped (9.78% of the clip) — the recording was already
+▲ 4692 samples clipped (9.78% of the clip) — the recording was already
   too hot; no processing gets that back
-· content stops at 3812 Hz although the file claims 16000 Hz — it was
+▲ content stops at 3812 Hz although the file claims 16000 Hz — it was
   very likely upsampled from 8000 Hz, and the extra rate is empty
 ```
 

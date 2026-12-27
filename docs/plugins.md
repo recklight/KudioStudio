@@ -1,7 +1,7 @@
 # Writing a panel
 
 A tool that has no place in KudioStudio itself can live in a package of your
-own and still sit on the rail, below a rule under the built-in tools. It is
+own and still sit on the rail, behind a line after the built-in tools. It is
 built the way every panel here is, in two halves: a Python class whose
 commands the page calls, and a page module that draws the controls and calls
 them. Both lean on the same pieces the built-in panels use, so a panel from
@@ -27,6 +27,7 @@ A panel is left out, and the window opens without it, when:
 - its constructor raises;
 - it has no `id`, or one already on the rail: another plugin's, or a
   built-in tool's, `inspect` included;
+- it has no `script`;
 - its `id` is `markers` or `options`, the names the window's own marker and
   Settings commands go by.
 
@@ -203,12 +204,13 @@ touch the session: hand it the audio it needs, as `measure` hands over `y`.
 under the lock, where the session is safe to read and change. Without
 `on_failed`, the error goes to the status bar.
 
-While a job runs, the dot at the left of the status bar turns amber and the
-job's label shows at the bar's right end, before the version numbers. Each
-panel has one job at a time. A job cannot be stopped half-way,
-since a kudio call has no point to stop it at, so quitting waits for it. For
-a long one, `self.studio.jobs.progress(self.id, text)` sends a line of how far
-it has got to the page module's `progress` hook.
+While a job runs, the dot at the left of the status bar is a ring and the job's
+label shows at the bar's right end, before the version numbers. Each panel has
+one job at a time. A job cannot be stopped half-way, since a kudio call has no
+point to stop it at, so quitting waits for it. One with a loop of its own that
+can be stopped says so in `stop_job`, below. For a long one,
+`self.studio.jobs.progress(self.id, text)` sends a line of how far it has got
+to the page module's `progress` hook.
 
 The audio can change while a job runs. `done` above compares the array it
 measured with the one the session holds, and edits replace the array rather
@@ -224,6 +226,11 @@ than writing into it, so a different object means different audio.
 `cancel_preview()`
 :   something else took over playback. For a panel that auditions audio with
     `self.studio.start_preview(self.id, y, sr)`, which loops it until then.
+
+`stop_job()`
+:   the window is to close and waits for this panel's job. One that can be
+    stopped is told to here, and `True` says so. Left out it is `False`, and
+    the window waits for the end.
 
 `shutdown()`
 :   the window is closing; let go of any device the panel holds open.
@@ -301,14 +308,14 @@ nothing: everything it needs comes in `ctx`, and since it is loaded from
 | `state()` | the window's latest state |
 | `status(text, warn)` | a line in the status bar from the page itself |
 | `view` | a layer over the plots, below |
-| `dialogs` | the window's prompts: `ask`, `askNumber`, `confirm` and `choosePath`, and `confirmReplace({ title, submit })`, the question the window asks before something replaces the open clip; ask it when `state().unsaved` is true. `confirmRevert(state())` is the one before Revert to original; ask it before `window("revert")`, which does not ask. Cancel has the focus in both |
+| `dialogs` | the window's prompts: `ask`, `askNumber`, `confirm` and `choosePath`, and `confirmReplace({ title, submit })`, the question the window asks before something replaces the open clip; ask it when `state().would_lose` is true. Cancel has the focus in it. Revert to original is a step that Undo takes back and needs no question, so `confirmRevert(state())` always resolves to `true` |
 | `id` | the panel's `id` |
 
 `mount` returns the hooks it wants called, any of:
 
 | Hook | Called with |
 |---|---|
-| `state(s)` | the window's state, whenever it changes: `has_audio`, `sr`, `duration`, `selection`, `playing`, `busy` (the ids of the panels with a job running), `unsaved` (the clip holds something no file does), `language` and more |
+| `state(s)` | the window's state, whenever it changes: `has_audio`, `sr`, `duration`, `selection`, `playing`, `busy` (the ids of the panels with a job running), `unsaved` (the clip holds something no file does), `would_lose` (replacing the clip loses that, or edits that Revert to original has just taken out), `language` and more |
 | `event(e)` | whatever this panel's Python half published |
 | `busy(on, label)` | this panel's job starting and ending |
 | `progress(text)` | a line from `jobs.progress` |
@@ -332,7 +339,7 @@ goes through `t`.
 | `path({ kind, title, types, placeholder, onChange })` | a path with **Browse…**, through the window's own dialog. `kind` is `open`, `open_many`, `save` or `folder` |
 | `button(text, { primary, toggle, tip, onClick })` | a button |
 | `buttons(...items)` | a row of them |
-| `callText()` | the kudio call in the call colour; set `.text` |
+| `callText()` | the kudio call in the call colour; set `.text`, or give `.ask(promise)` the answer to wait for. Answers can come out of order, and `ask` shows the one asked for last |
 | `hint(text)` | a note in small print |
 | `readout(text)` | a line of result; `.show(text, tone)` with `"warn"` or `"ok"` |
 | `table(columns, { numeric })` | a table; `.setRows(rows, classes)` |
@@ -346,6 +353,20 @@ table, can go over the stage: `ctx.view.show(title, node, { onClose })` puts
 whether this panel holds it. One panel holds the view at a time, and it stays
 when another tool is chosen. Its close button gives the plots back and calls
 `onClose`.
+
+#### Fonts and colours
+
+Plain elements take after the window. A stylesheet of your own can ask for the
+window's fonts by name: `var(--font-ui)` is the interface, `var(--font-mono)`
+the figures and times, and `var(--font-code)` the kudio calls. `--font-mono`
+is what **Numbers font** in Settings changes and is not a monospace font as it
+comes; the digits line up with `font-variant-numeric: tabular-nums` beside it,
+which the class `mono` sets as well. For text that has to line up letter by
+letter, use `--font-code`. Take the colours from variables too, `var(--text)`,
+`var(--hint)`, `var(--border)`, `var(--warn)` and `var(--ok)` among them: a
+colour written out is right in one of the two looks and not in the other.
+`var(--glow)`, the `box-shadow` around the main buttons, is there in the dark
+look and `none` in the light one.
 
 ### Icon and translations
 
@@ -366,6 +387,22 @@ numbers them, `{1}` before `{0}`. The page's labels and the status bar's lines
 are looked up in the same table. A string with no translation is shown in
 English, and where KudioStudio's own table already translates a string, its
 translation is the one used.
+
+## A panel written for 2.4
+
+These are the changes in 2.5 that a panel can notice:
+
+- `survey.show`, `survey.sort` and `survey.export` are gone. From a page
+  module, `ctx.window("survey.rows", [which, column, descending])` gives the
+  lines of the last check, narrowed and sorted, and
+  `ctx.window("survey.save", [folder, outputs])` writes its files.
+- `survey.run` takes the set of checks, in the shape `survey.describe` has it
+  under `standard`, and checks what `survey.choose` chose. `survey.to_files`
+  needs its `paths`, and `survey.describe` answers with other fields than in
+  2.4.
+- `confirmRevert` answers `true` without asking.
+- `--font-mono` is the font of figures. A stylesheet that wants a monospace
+  font asks for `--font-code`.
 
 ## Trying it
 

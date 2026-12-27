@@ -2,7 +2,7 @@
 // mark to move along the clip; click anywhere else to jump there.
 
 import { data } from "./api.js";
-import { roundRect } from "./timeplot.js";
+import { css } from "./timeplot.js";
 import { pixelRatio, pointIn } from "./zoom.js";
 
 export class Overview {
@@ -16,18 +16,17 @@ export class Overview {
     this.playhead = null;
     this.drag = null;
     this.pending = false;
-    const css = getComputedStyle(document.documentElement);
-    this.colors = {
-      wave: css.getPropertyValue("--wave").trim(),
-      primary: css.getPropertyValue("--primary").trim(),
-      accent: css.getPropertyValue("--accent").trim(),
-      canvas: css.getPropertyValue("--canvas").trim(),
-    };
+    this.colors = {};
+    this.readColors();
     new ResizeObserver(() => this.resize()).observe(canvas);
     view.onChange(() => this.requestDraw());
     canvas.addEventListener("pointerdown", (e) => this.down(e));
     canvas.addEventListener("pointermove", (e) => this.move(e));
     canvas.addEventListener("pointerup", () => { this.drag = null; });
+  }
+
+  readColors() {
+    for (const name of ["wave-mid", "primary", "playhead"]) this.colors[name] = css(`--${name}`);
   }
 
   resize() {
@@ -61,14 +60,18 @@ export class Overview {
   }
 
   async fetch() {
-    if (this.version < 0 || !this.width) return;
-    const columns = Math.max(1, Math.round(this.width * (this.dpr || 1)));
+    if (this.version < 0) return;
+    // Opened from the checks, a clip can be here before this page has ever been on show and
+    // has a width. One column has the clip's peak too.
+    const { width } = this;
+    const columns = Math.max(1, Math.round((width || 0) * (this.dpr || 1)));
     const { meta, buffer } = await data("peaks", { t0: 0, t1: this.duration, columns });
     if (Number(meta.version) !== this.version) return;
     const values = new Float32Array(buffer);
     let peak = 0;
     for (const v of values) peak = Math.max(peak, Math.abs(v));
     this.peak = peak;
+    if (width !== this.width) return;       // asked for again, at the width there is now
     this.values = { kind: meta.kind, values };
     this.requestDraw();
   }
@@ -89,14 +92,11 @@ export class Overview {
     const { width: w, height: h } = this;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = this.colors.canvas;
-    roundRect(ctx, 0, 0, w, h, 6);
-    ctx.fill();
     const v = this.values;
     if (v && v.values.length) {
       const peak = this.peak || 1;
       const mid = h / 2;
-      ctx.fillStyle = "rgba(56, 182, 255, 0.55)";
+      ctx.fillStyle = ctx.strokeStyle = this.colors["wave-mid"];
       if (v.kind === "peaks") {
         const n = v.values.length / 2;
         for (let i = 0; i < n; i++) {
@@ -108,7 +108,7 @@ export class Overview {
       } else {
         // a clip shorter than two samples a pixel: the samples themselves
         const n = v.values.length;
-        ctx.strokeStyle = this.colors.wave;
+        ctx.lineWidth = 1;
         ctx.beginPath();
         for (let i = 0; i < n; i++) {
           const x = (i / Math.max(1, n - 1)) * w;
@@ -121,17 +121,14 @@ export class Overview {
     if (this.view.duration > 0) {
       const x0 = this.xOf(this.view.t0);
       const x1 = Math.max(x0 + 4, this.xOf(this.view.t1));
-      ctx.fillStyle = "rgba(31, 198, 240, 0.12)";
-      roundRect(ctx, x0, 1, x1 - x0, h - 2, 5);
-      ctx.fill();
       ctx.strokeStyle = this.colors.primary;
-      ctx.lineWidth = 1.2;
-      roundRect(ctx, x0 + 0.5, 1.5, x1 - x0 - 1, h - 3, 5);
-      ctx.stroke();
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x0 + 1, 1, x1 - x0 - 2, h - 2);
     }
     if (this.playhead !== null && this.view.duration > 0) {
       const x = Math.round(this.xOf(this.playhead)) + 0.5;
-      ctx.strokeStyle = this.colors.accent;
+      ctx.strokeStyle = this.colors.playhead;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x, h);

@@ -152,6 +152,15 @@ def add_messages(language: str, table: Dict[str, str]) -> None:
         _merge(table)
 
 
+#: a value that is the name of a recording, or a path to it: "speech 01.wav" is no speech
+#: number 1. The sentence left out ends in one too, and is a reason inside another
+#: sentence. The page has the same rule in ``i18n.js``
+_RECORDING = re.compile(
+    r"(?!it holds the input ).*\."
+    r"(?:wav|flac|ogg|oga|opus|mp3|aiff?|aifc|m4a|mp4|aac|wma|webm|amr|caf|w64|rf64|au|snd)",
+    re.I)
+
+
 def _lookup(text: str) -> Optional[str]:
     exact = _messages.get(text)
     if exact is not None:
@@ -163,7 +172,7 @@ def _lookup(text: str) -> Optional[str]:
             # built from a template of its own ("within ±{} LU of {} LUFS"
             # inside a line about the whole tree). Each is shorter than the
             # text it came from, so this ends.
-            values = [tr(g) if g else g for g in m.groups()]
+            values = [g if _RECORDING.fullmatch(g) else tr(g) for g in m.groups()]
             try:
                 return value.format(*values)
             except (IndexError, KeyError, ValueError):

@@ -62,6 +62,41 @@ SHAPES: Dict[str, str] = {
               '<path d="M7.5 9.5h9M7.5 12.5h6"/>',
     # the close mark on the panel view over the plots
     "close": '<path d="M7 7l10 10M17 7 7 17"/>',
+    # the verdicts of the checks, no two of one outline, so they are told apart
+    # at 14 px and in grey as well. What stands in a solid one takes --mark-ink,
+    # and the triangle's edge --mark-edge, from .mark in app.css
+    "v-unusable": '<rect x="2.5" y="2.5" width="19" height="19" rx="3.5" '
+                  'fill="currentColor" stroke="none"/>'
+                  '<path d="M8.2 8.2l7.6 7.6M15.8 8.2l-7.6 7.6" '
+                  'stroke="var(--mark-ink, #fff)" stroke-width="2.6"/>',
+    "v-look": '<path d="M12 3 22.2 20.6H1.8z" fill="currentColor" '
+              'stroke="var(--mark-edge, currentColor)" stroke-width="1.6"/>'
+              '<path d="M12 9.6v5" stroke="var(--mark-ink, #1a2127)" stroke-width="2.6"/>'
+              '<circle cx="12" cy="17.7" r="1.4" fill="var(--mark-ink, #1a2127)" '
+              'stroke="none"/>',
+    "v-unsure": '<circle cx="12" cy="12" r="9.2"/>'
+                '<path d="M9.3 9.6a2.8 2.8 0 1 1 4.1 2.5c-.9.5-1.4 1-1.4 2"/>'
+                '<circle cx="12" cy="17.3" r="1.2" fill="currentColor" stroke="none"/>',
+    "v-unseen": '<circle cx="12" cy="12" r="9.2" stroke-dasharray="3.3 3.3"/>',
+    "v-pass": '<path d="M4.5 12.8 9.8 18 19.5 6.8" stroke-width="2.8"/>',
+    "v-note": '<circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/>',
+    # the list of what the checks found: a line that was played, and one with no
+    # sound to play. Headphones, for a tick is what a pass has
+    "heard": '<path d="M4 14.5V12a8 8 0 0 1 16 0v2.5"/>'
+             '<rect x="3" y="13.5" width="4.5" height="7" rx="1.6"/>'
+             '<rect x="16.5" y="13.5" width="4.5" height="7" rx="1.6"/>',
+    "mute": '<path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>',
+    # a folder of recordings to check
+    "folder": '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7'
+              'v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>'
+              '<path d="M7 14h1.6l1.2-2.6 2 5 1.4-3.4.9 1H17" stroke-width="1.5"/>',
+    # the bar over an open file
+    "crop": '<path d="M4 4v16M20 4v16"/><path d="M8 12h8M8 9v6M16 9v6"/>',
+    "delete": '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h6.4'
+              'a1.5 1.5 0 0 0 1.5-1.4l.8-12"/>',
+    "back": '<path d="M10 6 4 12l6 6M4 12h16"/>',
+    "chev-right": '<path d="m9 6 6 6-6 6"/>',
+    "chev-down": '<path d="m6 9 6 6 6-6"/>',
 }
 
 

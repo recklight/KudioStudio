@@ -155,7 +155,7 @@ export async function mount(root, ctx) {
       tolerance: tolerance.value, ceiling: ceiling.value, denoise: denoise.value,
       noise: noise.value, room: room.value, rt60: rt60.value, drr: drr.value, seed: seed.value,
     });
-    call.text = await ctx.call("call_text", [settings()]).catch(() => "");
+    await call.ask(ctx.call("call_text", [settings()]));
   }
 
   async function start() {

@@ -3,7 +3,7 @@
 //
 // The figures that would be sent are listed before anything is, and are
 // listed again whenever the audio changes. The key and the model are in
-// Edit → Settings…; this panel only says which it will use.
+// File → Settings…; this panel only says which it will use.
 
 const SEVERITY = { major: "Needs fixing", minor: "Worth knowing", ok: "Fine" };
 const TITLES = { inspect: "Inspect", effects: "Effects", enhance: "Enhance", compare: "Compare",
@@ -62,7 +62,7 @@ export async function mount(root, ctx) {
     if (status.missing) {
       who.show(t(status.missing), "warn");
     } else if (!usable(status)) {
-      who.show(t("No API key yet. Add yours in Edit → Settings… (Ctrl+,); it stays on this computer."), "warn");
+      who.show(t("No API key yet. Add yours in File → Settings… (Ctrl+,); it stays on this computer."), "warn");
     } else {
       const auto = status.chosen === "auto" ? ` (${t("automatic")})` : "";
       const key = status.source === "saved" ? ` · ${t("key")} ${status.hint}` : "";

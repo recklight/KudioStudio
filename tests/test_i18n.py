@@ -109,7 +109,7 @@ def test_a_window_in_traditional_chinese(window, tmp_path):
     assert messages["&Open…"] == "開啟(&O)…"
     tools = [entry["title"] for entry in window.call("rail")]
     assert tools[0] == "Inspect"
-    assert [messages[title] for title in tools[1:4]] == ["效果", "增強", "比較"]
+    assert [messages[title] for title in tools[1:4]] == ["指標", "音高", "效果"]
     assert "<h2 data-t>Files</h2>" in (STATIC / "index.html").read_text(encoding="utf-8")
     assert messages["Files"] == "檔案"
 
@@ -336,8 +336,8 @@ def test_no_menu_has_the_name_of_a_panel(language):
 
 
 def test_the_metrics_panel_lists_kudio_findings_in_chinese(window, recording):
-    """One finding a line, each behind a bullet. Translated as one text, the
-    bullet went in with the first value: "· 6362" samples clipped."""
+    """One finding a line, and each translated on its own: as one text, a
+    finding would take the ones after it into its last value."""
     y, sr = kudio.file_load(recording)
     hot = np.clip(y * 20 + 0.05, -1, 1).astype(np.float32)     # clipped, and off centre
     window.session.set_audio(hot, sr, name="hot")
@@ -345,13 +345,21 @@ def test_the_metrics_panel_lists_kudio_findings_in_chinese(window, recording):
     assert len(problems) > 1
 
     text, warn = window.call("metrics.inspect")["inspect"]
-    assert warn and text == "\n".join("· " + i18n.tr(p) for p in problems)
-    assert re.match(r"· 有 \d+ 個樣本削波（佔整段的 [\d.]+%）— ", text), text
+    assert warn and text == "\n".join(i18n.tr(p) for p in problems)
+    assert re.match(r"有 \d+ 個樣本削波（佔整段的 [\d.]+%）— ", text), text
     assert not _english_left(text), text
     # a change of language mounts the panel again, which lists them in the new one
     window.call("set_language", ["en"])
     text, _ = window.call("metrics.describe")["inspect"]
-    assert text == "\n".join("· " + p for p in problems)
+    assert text == "\n".join(problems)
+
+
+def test_what_kudio_says_of_its_noise_estimators_is_in_chinese():
+    """It stands under the list in Enhance. One that is not in the table does not
+    stay in English either: the shorter templates take the "of" and the "or" in it
+    for their own."""
+    table = i18n.table("zh_TW")
+    assert [name for name, about in kudio.NOISE_ESTIMATORS.items() if about not in table] == []
 
 
 def test_the_effects_panel_shows_the_room_reading_through_the_page_translation():
@@ -396,9 +404,8 @@ def test_a_measured_room_reads_in_chinese(chinese, tmp_path):
     assert not _english_left(shown), shown
 
 
-def test_the_page_translates_a_template_inside_a_template(tmp_path):
-    """The page translates what the Python side hands it the same way: a
-    value that is itself built from a template is translated too."""
+def _on_the_page(tmp_path, *texts):
+    """*texts* as the page translates them."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
@@ -406,9 +413,38 @@ def test_the_page_translates_a_template_inside_a_template(tmp_path):
     script.write_text(
         f"import {{ load, t }} from {json.dumps((STATIC / 'js' / 'i18n.js').as_uri())};\n"
         f"load({json.dumps(i18n.table('zh_TW'), ensure_ascii=False)});\n"
-        f"process.stdout.write(t({json.dumps('lags by 128 samples (8.0 ms), correlation 0.982')}));\n",
+        f"process.stdout.write(JSON.stringify({json.dumps(texts)}.map((s) => t(s))));\n",
         encoding="utf-8")
     done = subprocess.run([node, str(script)], capture_output=True, timeout=60,
                           encoding="utf-8")
     assert done.returncode == 0, done.stderr
-    assert done.stdout == "落後 128 個樣本（8.0 ms），相關係數 0.982"
+    return json.loads(done.stdout)
+
+
+def test_the_page_translates_a_template_inside_a_template(tmp_path):
+    """The page translates what the Python side hands it the same way: a
+    value that is itself built from a template is translated too."""
+    assert _on_the_page(tmp_path, "lags by 128 samples (8.0 ms), correlation 0.982") == [
+        "落後 128 個樣本（8.0 ms），相關係數 0.982"]
+
+
+#: names that a template of the table fits: "speech {}", "Copy {}", "marker {}",
+#: "Open {}", "{} or {}", "Saved {}"
+NAMES = ["speech 01.wav", "Copy of a.wav", "marker 3.FLAC", "Open mic 1.mp3", "yes or no.ogg",
+         "Saved a.aiff", "Copy of b.aif", "speech 1/a.wav", "speech 2.m4a", "speech 3.opus"]
+
+
+def test_the_name_of_a_file_is_not_translated(tmp_path, chinese):
+    said = [f"Does not carry on from the end of {name}." for name in NAMES]
+    shown = [f"和 {name} 的結尾接不起來。" for name in NAMES]
+    assert [i18n.tr(s) for s in said] == shown
+    assert _on_the_page(tmp_path, *said) == shown
+
+
+def test_a_sentence_that_ends_in_a_path_still_is(tmp_path, chinese):
+    said = [f"SynthesisError: refusing to empty out before synthesising: it holds the input "
+            f"{path}. Point out_path= at a folder of its own."
+            for path in ("C:\\rec\\a.wav", "rec/a.wav")]
+    shown = [i18n.tr(s) for s in said]
+    assert "輸入檔 C:\\rec\\a.wav 在它裡面" in shown[0] and "輸入檔 rec/a.wav 在它裡面" in shown[1]
+    assert _on_the_page(tmp_path, *said) == shown

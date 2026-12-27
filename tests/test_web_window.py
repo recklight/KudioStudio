@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import os
 import threading
 import time
 import types
@@ -17,7 +18,7 @@ import kudio
 from kudiostudio import i18n
 from kudiostudio.session import Marker
 from kudiostudio.web import app as web_app
-from kudiostudio.web.studio import Prefs, Studio, expand_paths
+from kudiostudio.web.studio import Prefs, Studio, expand_paths, recordings_in
 
 
 @pytest.fixture(autouse=True)
@@ -239,7 +240,7 @@ def test_a_preview_loops_until_something_else_plays(opened, quiet):
     assert started[-1]["preview"] == "effects" and started[-1]["start"] == 0.5
     assert s.call("state")["previewing"] == "effects"
 
-    s._on_finished(0.6)                     # ran out: it starts again
+    s.player._finish(s.player._current)     # ran out: it starts again
     again = [e for e in drain() if e["type"] == "playback"]
     assert again and again[-1].get("preview") == "effects"
 
@@ -352,6 +353,21 @@ def test_paths_that_are_not_files_stay_out_of_the_list_and_are_named(studio, ton
     assert studio.call("about")["said"] == said[-1]
 
 
+def test_a_warning_is_one_whenever_it_is_said_again(studio, tmp_path, tone):
+    """In another language, and to a page that opens after it: a file named on the command
+    line that would not open is said before there is one."""
+    bad, drain = tmp_path / "bad.wav", _listen(studio)
+    bad.write_bytes(b"not audio")
+    studio.call("open_files", [[str(bad)]])
+    assert studio.call("about")["said_warn"] is True
+    studio.call("set_language", ["zh_TW"])
+    assert [e.get("warn") for e in drain() if e["type"] == "message"] == [True, True]
+    studio.call("open_files", [[str(tone)]])
+    assert studio.call("about")["said_warn"] is False
+    studio.call("set_language", ["en"])
+    assert [e.get("warn") for e in drain() if e["type"] == "message"] == [None, None]
+
+
 def test_nothing_found_leaves_the_window_as_it_was(studio, tmp_path):
     drain = _listen(studio)
     state = studio.call("open_files", [[str(tmp_path / "gone.wav")]])
@@ -378,8 +394,47 @@ def test_brackets_in_a_name_are_not_a_pattern(studio, tone, tmp_path):
     take.write_bytes(tone.read_bytes())
     assert expand_paths([str(take), str(folder)]) == ([str(take)] * 2, [])
     assert expand_paths([str(tmp_path / "*.wav")]) == ([str(tone)], [])
+    # what a Mac leaves beside every file, and what was thrown away
+    for name in ("._take [1].wav", "$RECYCLE.BIN/S-1-5-21/$RAB12CD.wav", ".trash/old.wav"):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(tone.read_bytes())
+    assert expand_paths([str(folder)]) == ([str(take)], [])
+    # unless that is what was chosen
+    assert expand_paths([str(folder / ".trash")]) == ([str(folder / ".trash/old.wav")], [])
+    assert expand_paths([str(folder / "._take [1].wav")]) == ([str(folder / "._take [1].wav")], [])
     state = studio.call("open_files", [[str(take)]])
     assert [f["path"] for f in state["files"]] == [str(take.resolve())]
+
+
+def test_the_recordings_a_folder_is_not_searched_for_are_known(tmp_path):
+    """80 takes that pass, and nobody knows of the 20 from a phone beside them."""
+    for name in ("a.wav", "b.M4A", "day 1/c.m4a", "day 1/d.opus", "notes.txt", "._b.m4a",
+                 ".trash/e.m4a", "folder.m4a/f.wav", "$RECYCLE.BIN/S-1-5-21/$R1.wav"):
+        (tmp_path / "rec" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "rec" / name).write_bytes(b"")
+    folder = str(tmp_path / "rec")
+    files, others, shut = recordings_in(folder)
+    assert sorted(Path(p).name for p in others) == ["b.M4A", "c.m4a", "d.opus"] and not shut
+    assert [Path(p).name for p in sorted(files)] == ["a.wav", "f.wav"]
+    assert sorted(files) == expand_paths([folder])[0]
+
+
+def test_a_folder_that_would_not_open_is_known(tmp_path, monkeypatch):
+    """Its takes are passed over without a word otherwise. The one that Windows keeps
+    for itself on every drive has none."""
+    for name in ("a.wav", "day 1/b.wav", "day 2/c.wav", "System Volume Information/d.wav"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes(b"")
+    scandir = os.scandir
+
+    def locked(path):
+        if Path(path).name in ("day 2", "System Volume Information"):
+            raise PermissionError(13, "Access is denied", str(path))
+        return scandir(path)
+    monkeypatch.setattr(os, "scandir", locked)
+    files, _, shut = recordings_in(str(tmp_path))
+    assert sorted(files) == [str(tmp_path / "a.wav"), str(tmp_path / "day 1" / "b.wav")]
+    assert shut == [str(tmp_path / "day 2")]
 
 
 # ----------------------------------------------------------- dropped files
@@ -412,8 +467,9 @@ def test_a_drop_reaches_the_page_with_its_paths(studio, tone, tmp_path):
     web_app.take_drops(studio, window)
     drain = _listen(studio)
     window(_dropped(tone), _dropped(tmp_path))
+    # which of them are folders, the page cannot see for itself
     assert drain() == [{"type": "dropped", "paths": [str(tone), str(tmp_path)],
-                        "unplaced": []}]
+                        "folders": [str(tmp_path)], "unplaced": []}]
     window()                                    # text, or a drag inside the page
     assert drain() == []
 
@@ -426,7 +482,7 @@ def test_a_dropped_file_without_its_path_goes_along_by_name(studio, tone, tmp_pa
     drain = _listen(studio)
     window({"name": "100%25.wav"}, _dropped(tone),
            _dropped("a.wav", tmp_path / "100%" / "a.wav"))
-    assert drain() == [{"type": "dropped", "paths": [str(tone)],
+    assert drain() == [{"type": "dropped", "paths": [str(tone)], "folders": [],
                         "unplaced": ["100%25.wav", "a.wav"]}]
 
 
@@ -561,6 +617,16 @@ def test_closing_asks_about_edits_no_file_holds(opened, tmp_path):
     assert opened.call("quit", [True]) == {"closing": True}
     assert window.destroyed.wait(5)
     assert closing() == (False, 0)
+
+
+def test_closing_right_after_a_revert_asks_too(opened):
+    window, drain = FakeWindow(), _listen(opened)
+    opened.call("set_selection", [0.1, 0.2])
+    opened.call("delete")
+    state = opened.call("revert")
+    assert not state["unsaved"] and state["would_lose"]
+    assert web_app.close_when_idle(opened, window) is False
+    assert "closing" in [e["type"] for e in drain()]
 
 
 class FakeUser32:
@@ -795,7 +861,7 @@ def test_a_second_ctrl_c_stops_at_once(studio, monkeypatch):
 
 def test_the_rail_lists_every_tool_in_order(studio):
     entries = studio.call("rail")
-    assert [e["id"] for e in entries][:3] == ["inspect", "effects", "enhance"]
+    assert [e["id"] for e in entries][:3] == ["inspect", "metrics", "pitch"]
     assert entries[0]["script"] == "" and all(e["script"] for e in entries[1:])
 
 

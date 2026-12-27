@@ -23,7 +23,7 @@ Anything else that claims playback ends the audition and releases the button:
 Play, Stop, an edit, another panel's preview.
 
 **Apply** makes the edit. **Undo** takes back the last one and **Revert to
-original** drops them all; both are the same as in the
+original** all of them; both are the same as in the
 [Edit menu](../editing.md#undo-and-revert).
 
 An effect applied to a selection replaces the range with a processed copy of

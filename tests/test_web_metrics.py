@@ -62,7 +62,8 @@ def test_a_clipped_take_lists_its_problems(studio):
     studio.session.set_audio(np.clip(studio.session.y * 20, -1, 1), studio.session.sr,
                              name="hot")
     text, warn = studio.call("metrics.inspect")["inspect"]
-    assert warn and text.startswith("· ") and "clip" in text
+    # the page puts the mark of a warning before each line
+    assert warn and text[0].isalnum() and "clip" in text
 
 
 def test_an_edit_is_scored_against_the_original(studio, monkeypatch):

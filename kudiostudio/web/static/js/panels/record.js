@@ -14,7 +14,7 @@ export async function mount(root, ctx) {
   // devices alike
   memory.device ??= "";
 
-  const box = ui.section("kudio.record / kudio.StreamRecorder");
+  const box = ui.section("Record from a microphone", { tip: "kudio.record / kudio.StreamRecorder" });
   const form = ui.form();
   const mode = ui.select(info.modes, { value: memory.mode, translate: true, onChange: onMode });
   const device = document.createElement("select");
@@ -67,7 +67,7 @@ export async function mount(root, ctx) {
 
   let streaming = info.streaming;
   let busy = info.busy;         // a fixed length is being recorded
-  let unsaved = false;          // the window's word: a take would lose audio
+  let wouldLose = false;        // the window's word: a take would lose audio
   const isStream = () => mode.value === info.modes[1];
 
   function params() {
@@ -106,8 +106,8 @@ export async function mount(root, ctx) {
   async function changed() {
     const p = params();
     Object.assign(memory, { sr: p.sr, channels: p.channels, seconds: p.seconds });
-    call.text = await ctx.call("call_text", [isStream(), p.seconds, p.sr, p.channels, p.device])
-      .catch(() => "");
+    await call.ask(ctx.call("call_text",
+                            [isStream(), p.seconds, p.sr, p.channels, p.device]));
   }
 
   function syncButtons() {
@@ -131,7 +131,7 @@ export async function mount(root, ctx) {
     const p = params();
     // a take replaces the open clip, so ask while the microphone is still
     // idle; Stop on a running take has nothing left to ask
-    if (!streaming && unsaved && !(await ctx.dialogs.confirmReplace({
+    if (!streaming && wouldLose && !(await ctx.dialogs.confirmReplace({
       title: t("Record over the open clip?"), submit: t("Record"),
     }))) return;
     sent = true;
@@ -166,7 +166,7 @@ export async function mount(root, ctx) {
   await loadDevices();
 
   return {
-    state(s) { unsaved = Boolean(s.unsaved); },
+    state(s) { wouldLose = Boolean(s.would_lose); },
     event(e) {
       if (e.info) show(e.info);
       if ("meter" in e) level(e.meter, e.elapsed);

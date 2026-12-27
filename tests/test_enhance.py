@@ -79,6 +79,7 @@ class Fake {
   values() { return {}; }
   set() {}
   show() {}
+  async ask(answer) { this.text = await answer.catch(() => ""); }
   setBusy() {}
 }
 globalThis.document = { createElement: (tag) => new Fake(tag) };

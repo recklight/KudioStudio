@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 from kudiostudio.theme import TEXT_SETS
 from kudiostudio.web.commands import command
@@ -23,8 +23,14 @@ log = logging.getLogger(__name__)
 #: interface sizes offered. The page zooms as a whole, the plots' labels
 #: included, so nothing has to be laid out again for each
 ZOOMS = (0.9, 1.0, 1.1, 1.25, 1.5)
-#: what Save As writes, by libsndfile's names
-BIT_DEPTHS = ("PCM_16", "PCM_24", "FLOAT")
+#: what Save As writes, by libsndfile's names; "source" is what the file had that the
+#: clip was opened from
+BIT_DEPTHS = ("source", "PCM_16", "PCM_24", "FLOAT")
+#: how each of those is written again. The samples are 32-bit float here, so 64 bits
+#: would hold nothing more. What is not here gets 16-bit: a recording made here, a format
+#: that has no bit depth, such as MP3, and fewer bits than 16
+SOURCE_DEPTHS = {"PCM_24": "PCM_24", "PCM_32": "PCM_32", "FLOAT": "FLOAT", "DOUBLE": "FLOAT",
+                 "ALAC_20": "PCM_24", "ALAC_24": "PCM_24", "ALAC_32": "PCM_32"}
 #: matplotlib's colour maps for the spectrogram. The first four are even in
 #: lightness from end to end, so a level reads the same in any of them; gray
 #: is for a printout
@@ -38,13 +44,17 @@ UNDO_STEPS = (1, 100)
 #: the splice crossfade, as the transport's box allows it
 CROSSFADE_MS = (0.0, 200.0)
 
+#: the window's two sets of colours, and the text colours each has
+LOOKS = tuple(TEXT_SETS)
+TEXT_COLORS = tuple(TEXT_SETS["light"])
+
 DEFAULTS: Dict[str, object] = {
     "zoom": 1.0,
-    # one of theme.TEXT_SETS
+    "look": "dark",
     "text_colors": "standard",
     "ui_font": "",
     "mono_font": "",
-    "bit_depth": "PCM_16",
+    "bit_depth": "source",
     "crossfade_ms": 5.0,
     "undo_depth": 20,
     "spectrum_map": "inferno",
@@ -81,9 +91,13 @@ def checked(key: str, value):
         if value not in BIT_DEPTHS:
             raise ValueError(f"Save As writes {', '.join(BIT_DEPTHS)}")
         return value
+    if key == "look":
+        if value not in LOOKS:
+            raise ValueError(f"the looks are {', '.join(LOOKS)}")
+        return value
     if key == "text_colors":
-        if value not in TEXT_SETS:
-            raise ValueError(f"the text colours are {', '.join(TEXT_SETS)}")
+        if value not in TEXT_COLORS:
+            raise ValueError(f"the text colours are {', '.join(TEXT_COLORS)}")
         return value
     if key == "claude_model":
         value = str(value)
@@ -118,12 +132,15 @@ def checked(key: str, value):
     return value
 
 
-def subtype_for(path, bit_depth: str) -> Tuple[str, str]:
+def subtype_for(path, bit_depth: str, source: Optional[str] = None) -> Tuple[str, str]:
     """The subtype to write *path* with, and a line to say when it is not
-    *bit_depth*: FLAC holds integers only, so float there is 24-bit."""
-    if bit_depth == "FLOAT" and Path(path).suffix.lower() == ".flac":
-        return "PCM_24", (f"FLAC holds no floating point, so {Path(path).name} "
-                          f"was written as 24-bit.")
+    *bit_depth*: FLAC holds integers of up to 24 bits, so anything more is 24-bit
+    there. *source* is the subtype of the file that the clip was opened from."""
+    if bit_depth == "source":
+        bit_depth = SOURCE_DEPTHS.get(source or "", "PCM_16")
+    if bit_depth in ("FLOAT", "PCM_32") and Path(path).suffix.lower() == ".flac":
+        why = "no floating point" if bit_depth == "FLOAT" else "at most 24 bits"
+        return "PCM_24", f"FLAC holds {why}, so {Path(path).name} was written as 24-bit."
     return bit_depth, ""
 
 
@@ -132,6 +149,9 @@ class Options:
 
     def __init__(self, studio) -> None:
         self.studio = studio
+        #: what app.py wants called when the look has changed, for the title
+        #: bar; the page changes its own colours
+        self.look_changed: Optional[Callable[[], None]] = None
         self.values: Dict[str, object] = dict(DEFAULTS)
         saved = studio.prefs.get("options") or {}
         if isinstance(saved, dict):
@@ -161,12 +181,18 @@ class Options:
         self._store()
         if key in ("undo_depth", "crossfade_ms"):
             self._apply_to_session()
+        elif key == "look":
+            self._apply_look()
+
+    def _apply_look(self) -> None:
+        if self.look_changed is not None:
+            self.look_changed()
 
     @command
     def describe(self) -> Dict:
         return {"values": dict(self.values), "defaults": dict(DEFAULTS),
                 "zooms": list(ZOOMS), "bit_depths": list(BIT_DEPTHS),
-                "text_colors": list(TEXT_SETS),
+                "looks": list(LOOKS), "text_colors": list(TEXT_COLORS),
                 "spectrum_maps": list(SPECTRUM_MAPS),
                 "fonts": {"ui_font": list(UI_FONTS), "mono_font": list(MONO_FONTS)},
                 "undo_steps": list(UNDO_STEPS), "crossfade_ms": list(CROSSFADE_MS)}
@@ -187,10 +213,11 @@ class Options:
         self.values = dict(DEFAULTS)
         self._store()
         self._apply_to_session()
+        self._apply_look()
         self.studio.say("Settings restored to their defaults.")
         self.studio._push_state()
         return self.describe()
 
 
-__all__ = ["BIT_DEPTHS", "DEFAULTS", "MONO_FONTS", "Options", "SPECTRUM_MAPS", "UI_FONTS",
-           "UNDO_STEPS", "ZOOMS", "checked", "subtype_for"]
+__all__ = ["BIT_DEPTHS", "DEFAULTS", "LOOKS", "MONO_FONTS", "Options", "SPECTRUM_MAPS",
+           "TEXT_COLORS", "UI_FONTS", "UNDO_STEPS", "ZOOMS", "checked", "subtype_for"]

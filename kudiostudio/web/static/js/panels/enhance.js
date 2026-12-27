@@ -114,7 +114,7 @@ export async function mount(root, ctx) {
                                    wavelet: v.wavelet, run_dir: v.run_dir, resample: v.resample });
     if (params) memory.values[`params:${method.value}`] = params.values();
     noiseHint.textContent = t(info.noise.find((n) => n.name === noise.value)?.tip ?? "");
-    call.text = await ctx.call("call_text", [method.value, v]).catch(() => "");
+    await call.ask(ctx.call("call_text", [method.value, v]));
     // a denoise is seconds, not milliseconds: wait for the controls to settle
     if (previewing) {
       clearTimeout(timer);

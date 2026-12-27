@@ -23,6 +23,7 @@ import queue
 import threading
 import weakref
 import webbrowser
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -34,6 +35,7 @@ from kudiostudio import __version__, i18n, plugins
 from kudiostudio.i18n import system_language
 from kudiostudio.measure import TRUE_PEAK_WARN_DBTP, measure
 from kudiostudio.session import AudioSession, RecordingError
+from kudiostudio.tools.checks import trouble
 from kudiostudio.tools.manifest import is_manifest
 from kudiostudio.web import analysis
 from kudiostudio.web.commands import command, commands_of
@@ -63,8 +65,21 @@ AUDIO_TYPES = ("Audio files (*.wav;*.flac;*.ogg;*.mp3;*.aiff;*.aif)",
 #: open dialog lists
 AUDIO_SUFFIXES = (".wav", ".flac", ".ogg", ".mp3", ".aiff", ".aif")
 
+#: and the endings of other recordings, which a folder can hold and is not searched for
+OTHER_SUFFIXES = (".m4a", ".mp4", ".aac", ".wma", ".opus", ".oga", ".amr", ".3gp", ".webm",
+                  ".mka", ".w64", ".rf64", ".caf", ".au", ".snd", ".aifc", ".mp2", ".ape",
+                  ".wv", ".ac3", ".dsf", ".dff", ".voc", ".sph", ".raw", ".pcm")
+
 #: the dialogs `choose_path` can show
 PATH_KINDS = ("open", "open_many", "save", "folder")
+
+
+def _hidden(path: Path) -> bool:
+    """Whether *path* is no recording for all its name says: the ``._take.wav``
+    a Mac leaves beside every take.wav, or one that was thrown away. Windows keeps
+    a folder of its own on every drive, and lets nobody in."""
+    return any(step.startswith(".") or step.upper() in (
+        "$RECYCLE.BIN", "SYSTEM VOLUME INFORMATION") for step in path.parts)
 
 
 def expand_paths(paths: Sequence[str]) -> Tuple[List[str], List[str]]:
@@ -86,7 +101,8 @@ def expand_paths(paths: Sequence[str]) -> Tuple[List[str], List[str]]:
             found = sorted(f for f in glob.glob(p, recursive=True) if Path(f).is_file())
         elif Path(p).is_dir():
             found = sorted(str(f) for f in Path(p).rglob("*")
-                           if f.suffix.lower() in AUDIO_SUFFIXES and f.is_file())
+                           if f.suffix.lower() in AUDIO_SUFFIXES and f.is_file()
+                           and not _hidden(f.relative_to(p)))
         else:
             out.append(p)
             continue
@@ -94,6 +110,25 @@ def expand_paths(paths: Sequence[str]) -> Tuple[List[str], List[str]]:
         if not found:
             empty.append(p)
     return out, empty
+
+
+def recordings_in(folder: str, tell: Callable[[int], None] = lambda files: None,
+                  ) -> Tuple[List[str], List[str], List[str]]:
+    """The audio files under *folder*, as `expand_paths` has them; the recordings there with
+    another ending; and the folders that would not open. Of the last two it does not say a
+    word, and nobody would know that they were not looked at. *tell* is called at each folder
+    with how many files there are so far, and stops it all by raising."""
+    files, others, shut = [], [], []
+    for at, folders, names in os.walk(folder, onerror=lambda e: shut.append(e.filename)):
+        tell(len(files))
+        folders[:] = [name for name in folders if not _hidden(Path(name))]
+        for path in (Path(at, name) for name in names if not _hidden(Path(name))):
+            if path.suffix.lower() in AUDIO_SUFFIXES:
+                files.append(str(path))
+            elif path.suffix.lower() in OTHER_SUFFIXES:
+                others.append(str(path))
+    return files, others, shut
+
 
 #: the user guide; its Chinese pages are under zh-TW/ (mkdocs.yml)
 GUIDE_URL = "https://recklight.github.io/KudioStudio/"
@@ -132,7 +167,7 @@ class EventHub:
 #: the Files and Markers column, in CSS pixels: how wide it starts, and how
 #: narrow and how wide it may be dragged. Under 200 the buttons of Markers
 #: wrap; over 640 the plots get too little of a small window
-SIDEBAR_WIDTH = 248
+SIDEBAR_WIDTH = 232
 SIDEBAR_WIDTHS = (200, 640)
 
 
@@ -199,8 +234,8 @@ def shown_names(paths: Sequence[str]) -> List[str]:
         # a root part ends in its separator, C:\ or /, and the join adds one
         shown = ["/".join(part.rstrip("\\/") for part in q[-d:])
                  for q, d in zip(parts, depth)]
-        clash = {s for s in shown if shown.count(s) > 1}
-        grow = [i for i, s in enumerate(shown) if s in clash and depth[i] < len(parts[i])]
+        times = Counter(shown)
+        grow = [i for i, s in enumerate(shown) if times[s] > 1 and depth[i] < len(parts[i])]
         if not grow:
             return shown
         for i in grow:
@@ -258,6 +293,9 @@ class Studio:
         #: folders a save dialog was kept out of, said once each
         self._unwritable: set = set()
         self._files_pushed = -1
+        #: the status bar's line, in English, and whether it is a warning: to be
+        #: said again in another language, or to a page that comes later
+        self._said: Tuple[str, bool] = ("", False)
         #: bumped whenever the plots are to show another array, so the page
         #: can tell a reply about the audio it has from one about the audio
         #: before an edit. See `_sync_version`.
@@ -319,6 +357,8 @@ class Studio:
                 # and options.* are the window's own
                 if panel.id in ("markers", "options"):
                     raise ValueError(f"its id {panel.id!r} names the window's own commands")
+                if not panel.script:
+                    raise ValueError("it has no script, the module that draws it")
             except Exception as e:  # noqa: BLE001 - one plugin must not stop the window
                 plugin.error = f"{type(e).__name__}: {e}"
                 log.warning("plugin %s left out -- %s", plugin.name, plugin.error)
@@ -372,12 +412,16 @@ class Studio:
 
     # ---------------------------------------------------------------- events
 
-    def say(self, text: str) -> None:
-        """A line for the status bar."""
+    def say(self, text: str, warn: bool = False) -> None:
+        """A line for the status bar; with *warn* in the colour of an error."""
         log.info("%s", text)
-        # kept in English, to be said again in another language (set_language)
-        self._said = text
-        self.events.publish("message", text=i18n.translate(text, self.language))
+        self._said = (text, warn)
+        self.events.publish("message", **self._line())
+
+    def _line(self) -> Dict:
+        """The status bar's line as the page takes it."""
+        text, warn = self._said
+        return {"text": i18n.translate(text, self.language), **({"warn": True} if warn else {})}
 
     def _push_state(self) -> None:
         # the list goes out when it has changed since the last push: a few
@@ -404,8 +448,11 @@ class Studio:
 
     def _on_changed(self) -> None:
         self.end_preview()          # the audio it was rendered from is gone
+        playing = self.player.playing
         self.player.stop()
         self.playhead = 0.0
+        if playing:
+            self.events.publish("playback", playing=False, position=0.0)
         # whichever panel drew the curve, it was measured on other audio
         self.clear_overlay()
         for panel in self.panels:
@@ -438,6 +485,8 @@ class Studio:
 
     def _on_finished(self, end: float) -> None:
         with self.lock:
+            if self.player.playing:         # something else, begun since that one ended
+                return
             if self._preview is not None:
                 self._replay_preview()      # auditioning loops until stopped
                 return
@@ -484,8 +533,14 @@ class Studio:
             "can_copy": s.can_copy(),
             "can_paste": s.can_paste(),
             "has_history": s.has_history(),
-            # replacing the clip would lose audio no file holds
+            # no file holds the clip as it is now
             "unsaved": s.has_unsaved_audio(),
+            # the file whose name the clip has does, which is what the name is marked by
+            "in_its_file": s.in_its_file,
+            # replacing the clip loses that, or what a revert has just taken out
+            "would_lose": s.would_lose_audio(),
+            # the file the clip was opened from, which Save As does not change
+            "opened": str(s.origin.path or "") if s.origin else "",
             "crossfade_ms": s.crossfade_ms,
             "files_version": self.files_version,
             "markers": [{"start": m.start, "end": m.end, "label": m.label}
@@ -560,6 +615,10 @@ class Studio:
         finally:
             self.lock.acquire()
 
+    def _types_shown(self, file_types: Sequence[str]) -> Tuple[str, ...]:
+        """*file_types* as the window's dialog has them, in its language."""
+        return tuple(i18n.translate(name, self.language) for name in file_types)
+
     @command
     def choose_path(self, kind: str, title: str = "",
                     file_types: Sequence[str] = (), suggested: str = "") -> Dict:
@@ -586,7 +645,7 @@ class Studio:
             start = Path(base)
         if self.dialogs is None:
             return {"needs_path": True, "suggested": str(start)}
-        types = tuple(file_types) or ("All files (*.*)",)
+        types = self._types_shown(file_types or ("All files (*.*)",))
         if kind == "folder":
             path = self._show(self.dialogs.folder, str(start))
         elif kind == "save":
@@ -608,7 +667,7 @@ class Studio:
         if self.dialogs is None:
             return {"opened": False, "needs_path": True}
         paths = self._show(self.dialogs.open_files, self._last_dir(),
-                           AUDIO_TYPES, True)
+                           self._types_shown(AUDIO_TYPES), True)
         if not paths:
             return {"opened": False}
         self.open_files(list(paths))
@@ -642,7 +701,7 @@ class Studio:
                 known.add(resolved)
                 self.files_version += 1
         if paths:
-            self.load(str(Path(paths[0]).resolve()))
+            self._open(str(Path(paths[0]).resolve()), len(paths) - 1)
         if empty:
             self.say(f"No audio in {empty[0]}" + (f" and {len(empty) - 1} more" if len(empty) > 1
                                                    else "") + ".")
@@ -684,16 +743,24 @@ class Studio:
 
     @command
     def load(self, path: str) -> Dict:
-        try:
-            self.session.load_file(path)
-        except Exception as e:  # noqa: BLE001 - reported to the person
-            self.say(f"Could not open {Path(path).name} — {type(e).__name__}: {e}")
-            return self.state(files=False)
-        self.remember_dir(path)
-        self.remember_file(path)
+        self._open(path)
         # the list has not changed, and with a few thousand files in it is
         # most of what a reply would weigh
         return self.state(files=False)
+
+    def _open(self, path: str, others: int = 0) -> None:
+        """Make *path* the clip, or say why not. *others* came into the Files list with it,
+        and without a word about them it looks as if a whole folder had not opened."""
+        try:
+            self.session.load_file(path)
+        except Exception as e:  # noqa: BLE001 - reported to the person
+            found = trouble(e, path)
+            log.info("could not open %s: %s", path, found.detail)
+            said = f"{found.text} · {Path(path).name} was not opened"
+            self.say(f"{said}; others in the Files list: {others}" if others else said, warn=True)
+            return
+        self.remember_dir(path)
+        self.remember_file(path)
 
     def remember_file(self, path: str) -> None:
         """Note the file the clip now is, for reopening it at the next start."""
@@ -1081,6 +1148,10 @@ class Studio:
             "bandwidth_hz": _finite(report.bandwidth_hz),
             "band_limited": bool(report.band_limited),
             "problems": [i18n.translate(p, self.language) for p in problems],
+            # what the figures are of, when that is not the file's one channel
+            "mixed": i18n.translate(f"{self.session.mixed_from} channels mixed into one",
+                                    self.language)
+            if self.session.mixed_from > 1 else "",
         }
         self._levels = {version: result}
         return result
@@ -1110,9 +1181,8 @@ class Studio:
         self._levels = {}              # its problem lines are in the old language
         # the status bar keeps its line until the next one comes, and in the
         # old language that reads as a switch that did not take
-        said = getattr(self, "_said", "")
-        if said:
-            self.events.publish("message", text=i18n.translate(said, self.language))
+        if self._said[0]:
+            self.events.publish("message", **self._line())
         return self.translations()
 
     # ----------------------------------------------------------------- about
@@ -1121,12 +1191,24 @@ class Studio:
     def about(self) -> Dict:
         """The versions, the plugins on the rail, and the ones left off it,
         which the page names in the status bar when it opens."""
+        line = self._line()
         return {"kudiostudio": __version__, "kudio": kudio.__version__,
                 "plugins": [p.source for p in self.plugins if not p.error],
                 "left_out": [self._say_left_out(p) for p in self.plugins if p.error],
                 # the status line's last word, for a page that was not there to
                 # hear it: files named on the command line open before it comes
-                "said": i18n.translate(getattr(self, "_said", ""), self.language)}
+                "said": line["text"], "said_warn": "warn" in line}
+
+    @command
+    def first_page(self) -> Dict:
+        """Where a page that has just loaded begins: with the checks, or with what is open
+        already, a clip or a manifest, on the page where those are. So is the button that
+        stops a take."""
+        manifest, record = self.panel("manifest"), self.panel("record")
+        reading = manifest.busy or manifest.view()["loaded"]
+        there = reading or self.session.has_audio or record.busy or record.streaming
+        return {"page": "edit" if there else "check",
+                "tool": manifest.id if reading else ""}
 
     @command
     def open_guide(self) -> Dict:

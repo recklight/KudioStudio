@@ -129,6 +129,12 @@ NOTHING_WRONG = ("Nothing wrong with the recording itself. This says the audio i
                  "technically sound, not that it sounds good — for that, try the "
                  "DNSMOS button below.")
 
+#: the same for a clip mixed from more than one channel, where a fault in one of them
+#: can be too small to find
+NOTHING_IN_THE_MIX = ("Nothing found once the channels were mixed into one. To look at "
+                      "each of them, use Check. This does not say that it sounds good "
+                      "either — for that, try the DNSMOS button below.")
+
 
 def pesq_scale(label: str) -> str:
     """kudio's name for the scale labelled *label*."""
@@ -516,8 +522,9 @@ def availability(available: Dict[str, bool]) -> str:
 
 
 __all__ = ["ALIGN_TIP", "BLIND_TIP", "CSII_LEVELS", "CSII_MIN_RATE", "DNSMOS_TIP",
-           "INSTALL_HINT", "NO_FIGURE", "NOTHING_WRONG", "PESQ_SCALES", "PESQ_TIP",
-           "QUALITY_RATES", "REFERENCES", "availability", "blind_rows", "composite_rows",
+           "INSTALL_HINT", "NO_FIGURE", "NOTHING_IN_THE_MIX", "NOTHING_WRONG", "PESQ_SCALES",
+           "PESQ_TIP", "QUALITY_RATES", "REFERENCES", "availability", "blind_rows",
+           "composite_rows",
            "dnsmos_rows", "inspect_rows", "installed", "intelligibility_rows", "line_up",
            "optional_rows", "pesq_scale", "quality_rows", "reference_rows", "why_missing",
            "with_reference"]

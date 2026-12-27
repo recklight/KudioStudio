@@ -23,8 +23,8 @@ nothing to learn from.
 **♪ Preview** runs the denoise exactly as Denoise will, over the whole clip,
 then loops the selected part of the result, or all of it when nothing is
 selected. It commits nothing. A denoise takes seconds rather than
-milliseconds, so it runs as a job: the dot in the status bar turns from green
-to amber, and the job's name shows at the bar's right end. A change to the
+milliseconds, so it runs as a job: the green dot in the status bar turns into
+a ring, and the job's name shows at the bar's right end. A change to the
 controls while the preview plays waits 400 ms for them to settle before it
 renders again. Change
 them again while that render runs and the latest values render next; the ones
@@ -55,10 +55,10 @@ frame length are the two controls above the method's own.
 All of these controls are built from `kudio.METHODS`, which carries each
 parameter's range, default, step, unit and a sentence of help. The panel
 restates none of it, so a parameter added to kudio appears here without a
-change to KudioStudio. The help on each control, each method's tooltip in the
-list (kudio's summary of it and, where there is one, the paper it comes from)
-and the estimator's description under the list are kudio's own text, and stay
-in English whatever language the window is in.
+change to KudioStudio. The help on each control and each method's tooltip in
+the list (kudio's summary of it and, where there is one, the paper it comes
+from) are kudio's own text, and stay in English whatever language the window
+is in. The estimator's description under the list is in the window's language.
 
 Each method keeps the values you gave it while the window is open, so
 switching to another and back does not reset them.

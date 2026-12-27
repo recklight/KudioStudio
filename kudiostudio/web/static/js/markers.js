@@ -111,6 +111,7 @@ export class MarkerList {
     $("marker-add").disabled = !state.has_audio;
     $("marker-mark").disabled = !state.selection;
     $("marker-vad").disabled = !state.has_audio;
+    $("marker-events").disabled = !state.has_audio;
     $("marker-rename").disabled = !(has && picked);
     $("marker-remove").disabled = !(has && picked);
     $("marker-clear").disabled = !has;

@@ -1,0 +1,383 @@
+/* The page for checking a lot of recordings (static/js/check.js, results.js,
+   excerpt.js). It takes the place of the columns and the stage; the top bar
+   and the status bar stay. */
+
+.app[data-page="check"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 44px minmax(0, 1fr) 24px;
+  grid-template-areas: "top" "check" "status";
+}
+.check-page { grid-area: check; min-width: 0; min-height: 0; }
+.app[data-page="edit"] .check-page,
+.app[data-page="check"] > :is(.sidebar, .side-guide, .stage, .tools, .transport),
+.app[data-page="check"] .file-chip { display: none; }
+.app[data-page="check"] .menubar { margin-left: auto; }
+/* at the right edge the menus hang to the left */
+.app[data-page="check"] .menu-wrap .menu { left: auto; right: 0; }
+
+.check-page :is(h1, h2, h3, p) { margin: 0; }
+.check-page h1 { font-size: var(--fs-xl); font-weight: 600; }
+/* the colour is not the only thing that says it */
+.caution { color: var(--caution); }
+.caution:not(:empty)::before { content: "▲\2002"; font-size: 0.8em; }
+.unfold {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--radius-m);
+  background: none;
+  color: var(--primary-text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.unfold:hover { background: var(--hover); text-decoration: underline; }
+.unfold:active { background: var(--pressed); }
+
+/* --------------------------------------------------------- before the run */
+
+.check-start { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.start-lead { padding: var(--s4) var(--s5) var(--s3); border-bottom: var(--line); background: var(--surface); }
+.start-lead p { color: var(--hint); }
+.start-body { min-height: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(340px, 1fr); }
+.start-main, .start-side { min-height: 0; overflow-y: auto; padding: var(--s4) var(--s5); }
+.start-main { display: flex; flex-direction: column; gap: var(--s4); }
+/* it scrolls, rather than squeeze what is in it */
+.start-main > * { flex: none; }
+
+.source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s4);
+  padding: var(--s4);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-l);
+  background: var(--raised);
+}
+.source.unchosen { padding: var(--s5); border-style: dashed; }
+.app.dragging .source { border: 1px solid var(--primary); background: var(--primary-soft); }
+.source > i[data-icon] { width: 32px; height: 32px; color: var(--hint); }
+.source .words { flex: 1 1 260px; min-width: 0; }
+.source-name { font-size: var(--fs-l); font-weight: 600; overflow-wrap: anywhere; user-select: text; }
+:is(.start-h, .run-box) .hint { overflow-wrap: anywhere; }
+.check-line { color: var(--hint); overflow-wrap: anywhere; }
+.check-line.caution { color: var(--caution); }
+
+.start-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); font-weight: 600; }
+.start-h > :first-child { white-space: nowrap; }
+.start-h .hint { margin: 0; font-weight: 400; }
+.start-h .button-row { flex-wrap: wrap; align-items: center; margin-left: auto; font-weight: 400; }
+
+.check-list { margin: var(--s2) 0; border: var(--line); border-radius: var(--radius-l); background: var(--list); overflow: hidden; }
+.check-group {
+  padding: var(--s2) var(--s4) var(--s1);
+  border-bottom: var(--line);
+  background: var(--surface);
+  color: var(--hint);
+  font-size: var(--fs-s);
+  font-weight: 600;
+}
+.check-row {
+  display: grid;
+  grid-template-columns: 36px minmax(126px, 186px) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 44px;
+  padding-right: var(--s2);
+  border-bottom: var(--line);
+  border-left: 3px solid transparent;
+  cursor: pointer;
+}
+.check-row:last-child { border-bottom: none; }
+.check-row:hover { background: var(--hover); }
+.check-row.picked { border-left-color: var(--primary); background: var(--primary-soft); }
+/* the room around a box ticks it too, up to the name */
+.check-row > .check { align-self: stretch; margin-right: calc(-1 * var(--s2)); padding-left: 13px; }
+.check-row > .check.disabled + .check-name { color: var(--disabled); }
+/* the first sentence, two lines of it at most; the side has all of it */
+.check-about {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 6px 0;
+  color: var(--hint);
+  line-height: 1.4;
+}
+.check-about.caution { color: var(--caution); }
+.check-slow { color: var(--hint); font-size: var(--fs-s); white-space: nowrap; }
+.check-row .unfold { padding: 6px; color: var(--hint); }
+.check-row .unfold i[data-icon] { width: 14px; height: 14px; }
+
+.start-side { display: flex; flex-direction: column; gap: var(--s3); border-left: var(--line); background: var(--surface); }
+.start-side > * { flex: none; }
+.start-side h2 { font-size: var(--fs-l); font-weight: 600; }
+.start-side h3 { margin-top: var(--s2); font-size: var(--fs-m); font-weight: 600; }
+.start-side p { line-height: 1.6; user-select: text; }
+.check-counts { grid-template-columns: minmax(150px, auto) minmax(0, 200px); }
+/* where there is nothing yet, a line in the middle says what comes */
+.check-page .excerpt-hint { margin: auto; max-width: 24em; text-align: center; }
+
+.outputs { display: flex; flex-direction: column; gap: var(--s2); }
+
+/* in view however far the checks are scrolled */
+.check-go {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  padding: var(--s3) var(--s5);
+  border-top: var(--line);
+  background: var(--surface);
+}
+.check-go .btn { flex: none; }
+.check-go .hint { margin: 0; }
+.check-go .summary { margin-left: auto; color: var(--hint); text-align: right; }
+
+/* -------------------------------------------------------- while it is on */
+
+.check-track { height: 12px; border: 1px solid var(--edge); border-radius: 6px; background: var(--raised); overflow: hidden; }
+.check-fill { width: 0; height: 100%; background: var(--primary); }
+/* in one line, on another page than its own */
+:is(.check-go, .found-busy) .check-track { flex: 1 1 200px; }
+:is(.check-go, .found-busy) .check-line { flex: 2 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.check-run { height: 100%; overflow-y: auto; display: grid; place-items: center; padding: var(--s5); }
+.run-box { width: min(720px, 100%); display: flex; flex-direction: column; gap: var(--s4); }
+.run-box h1 { overflow-wrap: anywhere; user-select: text; }
+.run-box .hint { margin: 0; }
+.run-count { font-size: var(--fs-l); min-height: 40px; }
+.run-count .n { margin: 0 2px; font: 600 34px/40px var(--font-mono); font-variant-numeric: tabular-nums; }
+.run-now { min-height: 1.45em; color: var(--hint); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.run-time { display: flex; gap: var(--s5); min-height: 1.45em; font-size: var(--fs-l); }
+.run-found {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s5);
+  padding: var(--s3) var(--s4);
+  border: var(--line);
+  border-radius: var(--radius-l);
+  background: var(--raised);
+}
+.run-found .count { display: inline-flex; align-items: center; gap: var(--s2); }
+.run-found .n { font: 600 var(--fs-xl) var(--font-mono); font-variant-numeric: tabular-nums; }
+.run-found p { flex-basis: 100%; }
+.run-stop { display: flex; align-items: center; gap: var(--s3); padding-top: var(--s4); border-top: var(--line); }
+
+/* ------------------------------------------------------------ the results */
+
+.check-results { height: 100%; display: flex; flex-direction: column; }
+.found-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) var(--s4);
+  border-bottom: var(--line);
+  background: var(--surface);
+}
+/* the folder, and what came of it: beside each other, or under it when they do not fit */
+.found-run { display: flex; flex-wrap: wrap; gap: 0 var(--s4); color: var(--hint); user-select: text; }
+.found-run > * { min-width: 0; overflow-wrap: anywhere; }
+/* a long path loses its middle: the folder's own name is the last to go */
+.found-run b { display: flex; max-width: 100%; white-space: nowrap; }
+.found-run b > * { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.found-run .before { flex: 0 1 auto; }
+.found-run .own { flex: none; max-width: 100%; }
+.found-run b, .found-saved b { color: var(--text); font-weight: 600; }
+.found-acts { display: flex; align-items: center; gap: var(--s2); }
+.found-acts .segmented { margin-right: var(--s3); }
+.found-acts .segmented button:disabled { background: none; color: var(--disabled); cursor: default; }
+.found-head > :is(.tally, .found-saved, .found-busy) { grid-column: 1 / -1; }
+:is(.found-saved, .found-busy):empty { display: none; }
+.found-saved { color: var(--hint); overflow-wrap: anywhere; user-select: text; }
+.found-saved .after { margin-left: var(--s1); }
+.found-busy { display: flex; align-items: center; gap: var(--s3); }
+
+/* how many files have each verdict; a click goes to the first of them */
+.tally { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s5); font-size: var(--fs-xl); font-weight: 600; }
+.tally button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: calc(-1 * var(--s1));
+  padding: 2px var(--s1);
+  border: none;
+  border-radius: var(--radius-m);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.tally button:hover { background: var(--hover); }
+.tally button:active { background: var(--pressed); }
+.tally .mark { width: 22px; height: 22px; }
+.tally .n { font: 600 26px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.tally .quiet, .tally .quiet .n { font-weight: 400; }
+.tally .quiet { color: var(--hint); }
+
+.found-columns { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(360px, 1fr); }
+.found { display: flex; flex-direction: column; min-width: 0; min-height: 0; container-type: inline-size; }
+.found-list { flex: 1; min-height: 0; overflow-y: auto; background: var(--list); }
+.found-list:focus-visible { outline: none; }
+/* the line that is picked has it, once there is one in view */
+.found-list:focus-visible:not(:has(.picked)),
+.found-list:focus-visible .found-line.picked { outline: 2px solid var(--focus); outline-offset: -2px; }
+.found-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  border-top: var(--line);
+  background: var(--surface);
+}
+.found-foot > :not(.hint) { flex: none; white-space: nowrap; }
+.found-foot .hint { margin: 0 0 0 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* one height for all of them, which results.js counts with */
+.found-line {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) 128px 104px;
+  align-items: center;
+  gap: var(--s3);
+  height: 56px;
+  padding: 0 var(--s4) 0 13px;
+  border-bottom: var(--line);
+  border-left: 3px solid transparent;
+}
+.found-line:is(.file, .place, .fold) { cursor: pointer; }
+.found-line:is(.file, .place, .fold):hover { background: var(--hover); }
+.found-line.picked, .found-line.picked:hover { border-left-color: var(--primary); background: var(--primary-soft); }
+.found-line.place { grid-template-columns: 80px minmax(0, 1fr) 128px 104px; padding-left: 37px; }
+.found-line.rest { display: flex; padding-left: 133px; color: var(--hint); }
+.found-line.about { background: var(--surface); }
+.found-line.about .found-file { color: var(--hint); font-weight: 400; }
+.found-verdict { display: flex; align-items: center; gap: 6px; font-size: var(--fs-s); white-space: nowrap; }
+.found-words { min-width: 0; }
+.found-name { display: flex; align-items: baseline; gap: var(--s2); }
+.found-file, .found-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.found-file { font-weight: 600; }
+.found-more { flex: none; padding: 0; border: none; border-radius: var(--radius-s); background: none; color: var(--primary-text); font: inherit; cursor: pointer; }
+.found-more:hover { background: var(--hover); text-decoration: underline; }
+/* at the right edge of the words, so a look down the list says how far it was heard */
+.found-heard { flex: none; display: inline-flex; align-items: center; gap: var(--s1); margin-left: auto; color: var(--hint); font-size: var(--fs-s); }
+.found-heard i[data-icon] { width: 13px; height: 13px; }
+
+/* the whole file, and where in it the finding begins */
+.found-strip { position: relative; height: 16px; border: solid var(--edge); border-width: 0 1px; }
+.found-strip::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 2px; background: var(--border); }
+.found-strip i { position: absolute; top: 1px; bottom: 1px; width: 3px; margin-left: -1.5px; border-radius: 1px; background: var(--text); }
+.found-line.unusable .found-strip i { background: var(--v-unusable); }
+.found-strip.none { visibility: hidden; }
+
+.found-play, .found-mute { justify-self: end; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.found-play {
+  height: 28px;
+  min-width: 84px;
+  padding: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-m);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.found-play .words { font-family: var(--font-ui); }
+.found-play i[data-icon] { width: 12px; height: 12px; color: var(--primary-text); }
+.found-play:hover { border-color: var(--edge-hover); background: var(--hover); }
+.found-play:active { background: var(--pressed); }
+.found-mute { color: var(--hint); font-size: var(--fs-s); }
+.found-mute i[data-icon] { width: 16px; height: 16px; }
+
+.found-line.fold { display: flex; gap: var(--s2); background: var(--surface); font-weight: 600; }
+.found-line.fold button { display: inline-flex; align-items: center; gap: var(--s2); padding: 0; border: none; border-radius: var(--radius-s); background: none; color: inherit; font: inherit; cursor: pointer; }
+.found-line.fold .why { color: var(--hint); font-weight: 400; }
+
+/* what plays shows the way to stop it */
+.check-results:not(.playing) .when-playing, .check-results.playing .play .when-stopped,
+.found-play .when-playing, .check-results.playing .picked .found-play .when-stopped { display: none; }
+.check-results.playing :is(.play, .picked .found-play) .when-playing { display: inline-flex; }
+
+@container (max-width: 760px) {
+  .found-line { grid-template-columns: 104px minmax(0, 1fr) 104px; }
+  .found-line.place { grid-template-columns: 80px minmax(0, 1fr) 104px; }
+  .found-strip { display: none; }
+}
+
+/* ---------------------------------------------------- in place of the list */
+
+.found-view { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s3) var(--s4); background: var(--list); }
+.found-view .bar { display: flex; align-items: center; gap: var(--s3); }
+.found-view .bar select { flex: none; width: auto; }
+.found-view .bar .hint { margin: 0; }
+/* side by side, where a tool's panel has them one under the other */
+.found-view .form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.found-view .form-control { margin-right: var(--s2); }
+.found-view .form-control :is(select, .num-wrap) { width: auto; }
+.found-view .form-control .num-wrap input { width: 110px; }
+
+.figure-page { display: flex; flex-direction: column; gap: var(--s3); height: 100%; }
+.figure-box {
+  --columns: none;                      /* results.js knows how long the figures are */
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: var(--line);
+  border-radius: var(--radius-m);
+}
+/* one height for all of them, which results.js counts with */
+.figure-line {
+  display: grid;
+  grid-template-columns: var(--columns);
+  width: max-content;
+  min-width: 100%;
+  height: 28px;
+  border-bottom: var(--line);
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+  line-height: 27px;
+}
+.figure-line > * { overflow: hidden; padding: 0 10px; white-space: nowrap; text-overflow: ellipsis; }
+.figure-line .num { text-align: right; }
+/* the name stays when the figures are moved sideways, and the head when they are moved down */
+.figure-line > :first-child { position: sticky; left: 0; z-index: 1; background: var(--list); font-family: var(--font-ui); }
+.figure-head { position: sticky; top: 0; z-index: 2; border-bottom-color: var(--edge); background: var(--surface); }
+.figure-head > button { border: none; background: none; color: var(--hint); font: inherit; font-family: var(--font-ui); font-weight: 600; text-align: left; cursor: pointer; }
+.figure-head > :first-child { background: var(--surface); }
+.figure-head > button:hover { color: var(--text); }
+.figure-line.file { cursor: pointer; }
+.figure-line.file:hover > * { background: var(--hover); }
+.figure-line.picked > *, .figure-line.picked:hover > * { background: var(--primary-soft); }
+.figure-line.picked > :first-child { box-shadow: inset 3px 0 0 var(--primary); }
+.figure-line .mark { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
+
+/* ------------------------------------------------------------ the preview */
+
+.excerpt { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; min-height: 0; padding: var(--s4); border-left: var(--line); background: var(--surface); }
+.excerpt-top { display: flex; align-items: flex-start; gap: var(--s3); }
+.excerpt-top > div { flex: 1; min-width: 0; }
+.excerpt-top select { flex: none; width: auto; }
+.excerpt-name { font-size: var(--fs-l); font-weight: 600; overflow-wrap: anywhere; user-select: text; }
+.excerpt-text { overflow-wrap: anywhere; user-select: text; }
+.excerpt-top .unfold { margin-left: -6px; }
+.excerpt details { color: var(--hint); }
+.excerpt summary { cursor: pointer; }
+.excerpt details p { margin-top: var(--s1); font-size: var(--fs-s); overflow-wrap: anywhere; user-select: text; }
+.excerpt:not(.bare) .excerpt-hint, .excerpt.bare > :not(.excerpt-hint) { display: none; }
+.excerpt-plots { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.excerpt-plots .plot-body { flex: 1.3; }
+.excerpt-plots .tall { flex: 1; }
+.listen { display: flex; align-items: center; gap: var(--s3); min-height: 44px; }
+.listen .when { flex: 1; min-width: 0; }
+.listen .hint { margin: 0; min-height: 1.3em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.3; }
+/* what the mouse is on, in the place of where it began to play */
+#excerpt-readout:not(:empty) + #check-span { display: none; }
+.excerpt-foot { display: flex; align-items: center; gap: var(--s2); margin-top: auto; }
+.excerpt-foot .btn { flex: none; }
+.excerpt-foot .where { color: var(--hint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.excerpt-edit { margin-left: auto; }

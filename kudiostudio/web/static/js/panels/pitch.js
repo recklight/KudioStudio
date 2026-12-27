@@ -14,7 +14,7 @@ export async function mount(root, ctx) {
   const custom = info.ranges.length - 1;
   let syncing = false;                // a preset writing the bounds is not typing
 
-  const box = ui.section("kudio.f0 (pYIN)");
+  const box = ui.section("Pitch over time", { tip: "kudio.f0 (pYIN)" });
   const form = ui.form();
   const range = ui.select(info.ranges.map((r, i) => [String(i), r.label]),
                           { value: String(memory.range), translate: true, onChange: onRange });
@@ -76,7 +76,7 @@ export async function mount(root, ctx) {
 
   async function changed() {
     [memory.fmin, memory.fmax, memory.frame, memory.hop] = params();
-    call.text = await ctx.call("call_text", params()).catch(() => "");
+    await call.ask(ctx.call("call_text", params()));
   }
 
   async function track() {

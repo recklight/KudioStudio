@@ -12,7 +12,9 @@ export async function mount(root, ctx) {
   // ------------------------------------------------------- no reference
   const free = ui.section("No reference needed");
   const inspect = ui.button("Inspect this audio", { onClick: async () => show(await ctx.call("inspect")) });
-  const inspected = ui.readout("");
+  // as the Levels of Inspect list them, a line for each
+  const inspected = document.createElement("ul");
+  inspected.className = "problems";
   const blind = ui.button("Estimate reverberation and SNR (SRMR, WADA-SNR)", {
     tip: info.blind_tip,
     onClick: async () => show(await ctx.call("blind")),
@@ -80,7 +82,11 @@ export async function mount(root, ctx) {
                   state.rows.map(([name]) => (name.startsWith("⚠") ? "warn" : "")));
     // already in the window's language: each finding was translated on its own
     inspected.hidden = !state.inspect;
-    if (state.inspect) inspected.show(state.inspect[0], state.inspect[1] ? "warn" : "");
+    if (state.inspect) {
+      inspected.classList.toggle("clean", !state.inspect[1]);
+      inspected.replaceChildren(...state.inspect[0].split("\n").map((text) =>
+        Object.assign(document.createElement("li"), { textContent: text })));
+    }
     scored.hidden = !state.dnsmos;
     if (state.dnsmos) scored.show(t(state.dnsmos[0]), state.dnsmos[1] ? "warn" : "");
   }

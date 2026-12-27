@@ -17,7 +17,7 @@ export async function mount(root, ctx) {
   memory.addClean ??= false;
   memory.overwrite ??= false;
 
-  const box = ui.section("kudio.Synthesizer");
+  const box = ui.section("Mix speech with noise", { tip: "kudio.Synthesizer" });
   const form = ui.form();
   const folder = (placeholder, key) => {
     const field = ui.path({ kind: "folder", title: placeholder, placeholder, readOnly: false,
@@ -75,7 +75,7 @@ export async function mount(root, ctx) {
       channel: channel.value, mode: mode.value, seed: seed.value,
       targets: targets.value, addClean: addClean.value, overwrite: overwrite.value,
     });
-    call.text = await ctx.call("call_text", values()).catch(() => "");
+    await call.ask(ctx.call("call_text", values()));
   }
 
   async function start() {

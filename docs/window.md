@@ -1,13 +1,38 @@
 # The window
 
-![The KudioStudio window](images/main.png){ .shot }
+![The KudioStudio window](images/edit.png){ .shot }
+
+## Two pages
+
+The window has two pages, and the names beside its own at the top change
+between them, as do the same two in the **View** menu:
+
+- **Check** goes through a whole folder of recordings and lists the ones with
+  something wrong in them. It is the page the window opens with.
+- **Edit one file** is for one recording at a time: its plots, its edits and
+  the tools. The window opens with this one instead when it starts with a file
+  open, and what follows here is about it.
+
+A folder dropped on the window is there to be checked, and brings up **Check**.
+Files bring up **Edit one file** and open there, a manifest included. What
+plays on a page stops when you leave it. While a take is being recorded
+**Check** stays shut, since the microphone would pick up what is played there.
 
 ## The parts of it
 
-**The top bar** holds the menus, the name, sample rate and length of the clip
-that is open, and the buttons used most: **Open**, then five icons whose
-tooltips name them, **Save audio as**, **Undo**, **Revert to original**,
-**Zoom to selection** and **Zoom out to whole clip**.
+**The top bar** has the two pages, the menus of the one you are on, and at its
+right end the name of the clip that is open, its sample rate and its length.
+**Not saved** beside the name means that the clip as it is now is not in that file;
+in a browser, the tab's title starts with a dot as well.
+
+**The row of buttons** under it has what an edit needs most: **Open**, **Save
+audio as**, **Undo**, **Revert to original**, **Keep the selection**, which
+crops to it, **Delete the selection**, **Zoom to selection** and **Zoom out to
+whole clip**. The ones that are only an icon have their name in the tooltip,
+with the key where there is one. With a file that was opened from the results
+of a check, the right end of the row says which one it is, what was found and at
+what second, unless it is about the whole file, and **Back to the check** goes
+back to its line in the list.
 
 **Files**, on the left, lists every file opened in this session. Once they
 come from more than one folder, they sit under a heading for each folder with
@@ -38,7 +63,8 @@ selection. [Markers](editing.md#markers), on the editing page, covers them.
 - the **waveform**, and under it the **analysis image**: an STFT, a mel
   spectrogram or MFCCs, switched with the three buttons above it. Beside them
   is the kudio call that computed the image, as you would write it in a
-  script.
+  script. On a plot too narrow for it, the call is in the tooltip of the
+  button that is chosen.
 - move the pointer over either plot and its corner reads out the time and the
   value under it. On the waveform that is the amplitude. On the image it is
   the frequency for an STFT, the band for a mel spectrogram and the
@@ -47,16 +73,19 @@ selection. [Markers](editing.md#markers), on the editing page, covers them.
 The two plots share their time axis, the selection, the playhead and the
 markers, so whatever you do on one shows on the other.
 
-**The rail** on the right lists the tools, and the **panel** beside it shows
-the one chosen. [Inspect](panels/inspect.md) comes first; panels that other
-packages add come last, under a rule.
+**The rail**, at the top of the right-hand column, has the name of every tool,
+and the **panel** under it shows the one chosen. The first three measure and
+leave the audio alone: [Inspect](panels/inspect.md), [Metrics](panels/metrics.md) and
+[Pitch](panels/pitch.md). Panels that other packages add come last, after a
+line.
 
 **The transport** along the bottom plays the clip. **The status bar** under it
-says what the last action did. The dot at its left is green while nothing is
-running and amber while a job runs, such as a denoise or a batch; the job's
-name then shows on the right, before the version numbers. The dot turns red if
-the page loses its connection to the program. The versions of KudioStudio and
-kudio are at the far right.
+says what the last action did, with a ▲ in front when something went wrong. At
+its left is a green dot while nothing is running, and a ring while a job runs,
+such as a denoise or a batch; the job's name then shows on the right, before
+the version numbers. A red square there means that the page has lost its
+connection to the program. The versions of KudioStudio and kudio are at the
+far right.
 
 ## Selecting, zooming and moving
 
@@ -151,9 +180,10 @@ milliseconds: [Every join crossfades](editing.md#every-join-crossfades).
 
 | Key | Action |
 |---|---|
-| ++ctrl+o++ / ++ctrl+shift+s++ | Open / Save As |
+| ++ctrl+o++ | Open |
+| ++ctrl+s++ / ++ctrl+shift+s++ | [Save](editing.md#saving) / Save As |
 | ++ctrl+shift+e++ | Save the selection as its own file |
-| ++ctrl+q++ | Quit, after a running job, never in the middle of one; edits no file holds are [asked about](editing.md#before-a-clip-is-replaced) first |
+| ++ctrl+q++ | Quit, after a running job, never in the middle of one; edits no file holds, and a check of a folder that is going on, are [asked about](editing.md#before-a-clip-is-replaced) first |
 | ++ctrl+z++ | Undo the last edit |
 | ++ctrl+y++ / ++ctrl+shift+z++ | Redo what Undo took out |
 | ++ctrl+x++ / ++ctrl+c++ / ++ctrl+v++ / ++del++ | Cut / copy / paste / delete the selection |
@@ -171,35 +201,41 @@ milliseconds: [Every join crossfades](editing.md#every-join-crossfades).
 | ++ctrl+equal++ / ++ctrl+minus++ / ++ctrl+0++ | The whole window larger / smaller / at 100% |
 | ++f1++ | This guide, in the browser |
 
-The keys reach the window only when the focus is not in a field that takes
-text, a number or a choice. A window-wide ++ctrl+c++ would take copy away from
-every path field in the panels, and ++space++ would stop you typing a file name
-with a space in it.
+These are the keys of **Edit one file**; those of the **Check** page are under
+[Going through what was found](panels/survey.md#going-through-what-was-found).
+They reach the window only when the focus is not in a field that takes text, a
+number or a choice; ++ctrl+s++ and ++ctrl+shift+s++ save from inside one as
+well. A window-wide ++ctrl+c++ would take copy away from every path field in the
+panels, and ++space++ would stop you typing a file name with a space in it.
+
+++space++ also ticks a check box or turns a switch that you came to with
+++tab++. One that you clicked leaves the key alone, so ++space++ plays.
 
 ## Settings
 
-**Edit → Settings…** (++ctrl+comma++) holds what the window keeps from one
+**File → Settings…** (++ctrl+comma++) holds what the window keeps from one
 start to the next. A change takes effect as it is made, so the dialog has no
 OK button: **Close** closes it, and **Restore defaults** puts every setting
 here back but the language. The analysis view is kept as well, and set where
 it is used, above the spectrogram.
 
-![Edit → Settings…](images/settings.png){ .shot }
+![File → Settings…](images/settings.png){ .shot }
 
 | Setting | What it does | Starts at |
 |---|---|---|
 | **Language / 語言** | English or Traditional Chinese. The window switches at once, open panels included, and the dialog opens again in the new language. Named in both, so it can be found from either | the system's language when there is a translation for it, else English |
+| **Look** | The colours of the whole window, Light or Dark, the plots and, on Windows, the title bar included | Dark |
 | **Size** | Makes the whole window larger or smaller, the plots' labels included, in five steps from 90% to 150%. ++ctrl+equal++ and ++ctrl+minus++ step through them, ++ctrl+0++ goes back to 100%. The layout needs about 1100 × 640 at the size chosen, so 150% wants a window of 1650 × 960 or more; a smaller one is enlarged only as far as it has room for, the status line says so, and making the window larger shows the rest | 100% |
-| **Text colour** | Four sets for the text, the hints and the plots' figures: Standard, Bright for a dim screen, Warm for the evening, and High contrast. Warnings stay red and passes green, since the colour is what they say | Standard |
+| **Text colour** | Four sets for the text, the hints and the plots' figures, in either look: Standard, Bright for a dim screen, Warm for the evening, and High contrast. Warnings keep their red and passes their green | Standard |
 | **Font** | The font of the interface. Type the name of any installed font; the box shows it in that font, and a name that is not installed leaves the window's own | the window's own |
-| **Numbers font** | The font of figures, times, parameter names and code. A font whose digits are all one width keeps columns of numbers lined up | the window's own |
+| **Numbers font** | The font of figures and times. A font whose digits are all one width keeps columns of numbers lined up. The kudio calls keep a font of their own | the window's own |
 | **Splice crossfade** | The crossfade at every join, the same value as **Splice xf** on the transport: [Every join crossfades](editing.md#every-join-crossfades) | 5 ms |
 | **Undo steps** | How many edits Undo can take back, 1 to 100. Each step keeps a copy of the clip, and an hour of 48 kHz mono is 690 MB, so a long take wants fewer. Fewer than are kept now drops the oldest | 20 |
-| **Bit depth** | What Save As and Save selection as write: 16-bit PCM, 24-bit PCM or 32-bit float. FLAC holds no floating point, so float to a `.flac` name is written as 24-bit and the status line says so. The exported script writes the same depth | 16-bit PCM |
+| **Bit depth** | What Save, Save As and Save selection as write: the depth of the file the clip was opened from, 16-bit PCM, 24-bit PCM or 32-bit float. [Saving](editing.md#saving) has what As the source makes of each kind of file. The exported script writes the same depth | As the source |
 | **Colours** | The spectrogram's colour map. inferno, magma, viridis and cividis get lighter evenly from one end to the other, so a level looks the same anywhere on the plot; gray is for printing | inferno |
 | **Output folder** | Where every save dialog starts: Save As, the exported image and script, markers, and the files panels and plugins write. **Last saved to** empties it, and the dialogs start in the folder last saved to again. A save never starts in a folder that cannot be written to, such as a read-only share of recordings: the status line names that folder once and the dialog starts in your home folder | empty |
 | **Open the last file at start** | Opens the file the window last had when it is started with no file named, if the file is still there | off |
-| **Ask before unsaved audio is replaced** | Off, opening a file, recording, reverting to the original or quitting goes ahead without the question in [Before a clip is replaced](editing.md#before-a-clip-is-replaced), and edits or recordings not saved are lost | on |
+| **Ask before unsaved audio is replaced** | Off, opening a file, recording, starting another check or quitting goes ahead without the question in [Before a clip is replaced](editing.md#before-a-clip-is-replaced), and edits or recordings not saved are lost, as is what a check that is running has found, and results that are in no file yet | on |
 | **API key**, **Model** | Claude's key and model for the [Claude](panels/ask-claude.md) panel: **Save the key**, **Test**, which lists the models the key can use, **Remove the key**, and **Get a key…** for the Console. The key goes to the system's credential store, not to this file | none; Automatic |
 
 In a browser the size is the page's own and does not touch the browser's zoom,

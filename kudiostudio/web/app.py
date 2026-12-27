@@ -81,14 +81,16 @@ class WindowDialogs:
 
 
 def _waiting_for(studio: Studio) -> List[str]:
-    """The titles of the panels whose jobs are running, in the window's
+    """Tell the jobs to stop that can be stopped half-way. Gives the titles of
+    the panels whose jobs have to run to their end, in the window's
     language: ``[]``, ``[one]``, or ``[all but the last joined, the last]``.
 
     Each title is translated on its own: the table holds the sentence
     around the names, and a list of them joined here is nothing it could
     hold. Chinese lists its names with 、, not a comma.
     """
-    names = [studio.title_of(owner) for owner, _ in studio.jobs.running()]
+    names = [studio.title_of(owner) for owner, _ in studio.jobs.running()
+             if not (panel := studio.panel(owner)) or not panel.stop_job()]
     if len(names) < 2:
         return names
     comma = "、" if studio.language == "zh_TW" else ", "
@@ -125,19 +127,22 @@ def _bring_back(window) -> bool:
 
 def _asks_first(studio: Studio, window) -> bool:
     """Whether the window stays open for the page to ask about unsaved audio,
-    or about the take being recorded.
+    about the take being recorded, or about a check of recordings
+    (`SurveyPanel.at_stake`).
 
     The page answers with `Studio.quit` or `Studio.stay`. One that hangs does
     neither, so closing the window again, with the question still open, closes
     it -- unless it was minimized, and the question with it.
     """
     recording = studio.session.recording
+    loses = studio.session.would_lose_audio()
+    check = studio.panel("survey").at_stake()
     if (studio.quit_anyway or not studio.options["ask_before_replacing"]
-            or not (recording or studio.session.has_unsaved_audio())):
+            or not (recording or loses or check)):
         return False
     minimized = _bring_back(window)
     if studio.quit_asked is None:
-        studio.events.publish("closing", recording=recording)
+        studio.events.publish("closing", recording=recording, would_lose=loses, check=check)
     elif not minimized:
         return time.monotonic() - studio.quit_asked < DOUBLE_CLICK_S
     studio.quit_asked = time.monotonic()
@@ -158,14 +163,28 @@ def close_when_idle(studio: Studio, window) -> bool:
     A kudio call cannot be stopped half-way, and a process that exits under
     a running Batch leaves its output tree half-written. So closing waits:
     the window stays, says what it is waiting for, and closes itself when
-    the last job ends -- unless that job, or an edit before it, left audio
-    that no file holds: then the page asks first (`_asks_first`), as it does
-    in an open-ended take, which is no job and would be lost.
+    the last job ends. A check of thousands of files would keep it for hours,
+    and can be stopped, so it is, once the page has asked (`_asks_first`). When
+    a job, or an edit before it, left audio that no file holds, the page asks
+    as well, as it does in an open-ended take, which is no job and would be
+    lost.
     """
+    if not studio.jobs.running():
+        return not _asks_first(studio, window)
+    checks = studio.panel("survey")
+    if checks.at_stake():
+        if _asks_first(studio, window):
+            return False
+        studio.quit_anyway = True       # also when a page that hangs has not answered
+        checks.stop_job()               # results that no run is behind are given up as well
+    if not (studio.session.recording or studio.session.would_lose_audio()):
+        # the yes was to losing a check. What a job is still to put into the clip nobody has
+        # been asked about, so that is asked once the job is over
+        studio.quit_anyway, studio.quit_asked = False, None
     names = _waiting_for(studio)
     if not names:
-        return not _asks_first(studio, window)
-    if len(names) == 1:
+        studio.say("Stopping what is running, then quitting.")
+    elif len(names) == 1:
         studio.say(f"Quitting when {names[0]} finishes — a running job cannot be "
                    f"stopped half-way.")
     else:
@@ -200,15 +219,17 @@ def take_drops(studio: Studio, window) -> None:
         placed = [f for f in files
                   if f.get("pywebviewFullPath") and Path(f["pywebviewFullPath"]).exists()]
         if files:
+            paths = [f["pywebviewFullPath"] for f in placed]
+            # the page cannot see which of them are folders, and those are to be checked
             studio.events.publish(
-                "dropped", paths=[f["pywebviewFullPath"] for f in placed],
+                "dropped", paths=paths, folders=[p for p in paths if Path(p).is_dir()],
                 unplaced=[f["name"] for f in files if f not in placed])
 
     window.dom.document.events.drop += dropped
 
 
-def dress_native_window(window) -> None:
-    """The Windows title bar dark and the window's icon the logo.
+def dress_native_window(window, look: str = "dark") -> None:
+    """The Windows title bar in *look* and the window's icon the logo.
 
     pywebview leaves both to the packaged executable, and a Python process
     has the interpreter's. Best effort: anything here failing costs looks,
@@ -225,7 +246,7 @@ def dress_native_window(window) -> None:
 
         form = window.native
         hwnd = form.Handle.ToInt64()
-        dark = ctypes.c_int(1)
+        dark = ctypes.c_int(look == "dark")
         # DWMWA_USE_IMMERSIVE_DARK_MODE: 20 on Windows 11 and late Windows 10
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             ctypes.c_void_p(hwnd), 20, ctypes.byref(dark), ctypes.sizeof(dark))
@@ -260,9 +281,11 @@ def stop_when_idle(studio: Studio) -> None:
     so the process stops at once.
     """
     names = _waiting_for(studio)
-    if not names:
+    if not studio.jobs.running():
         return
-    if len(names) == 1:
+    if not names:
+        studio.say("Stopping what is running, then quitting.")
+    elif len(names) == 1:
         studio.say(f"Stopping when {names[0]} finishes — a running job cannot be "
                    f"stopped half-way. Ctrl+C again stops now, with the job unfinished.")
     else:
@@ -278,7 +301,7 @@ def stop_when_idle(studio: Studio) -> None:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="kudiostudio",
-        description="Desktop workbench for the kudio audio toolkit.")
+        description="Checks a folder of recordings: which ones have a problem, and at what second.")
     parser.add_argument("files", nargs="*",
                         help="audio files to open on start-up; a corpus "
                              "manifest (.json) opens in the Manifest panel")
@@ -339,10 +362,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             window = webview.create_window(
                 f"KudioStudio {__version__}", server.url,
                 width=WINDOW_SIZE[0], height=WINDOW_SIZE[1], min_size=MIN_SIZE,
-                background_color=theme.BASE_COLOR, text_select=False)
+                background_color=theme.in_look("BASE_COLOR", studio.options["look"]),
+                text_select=False)
             studio.dialogs = WindowDialogs(window)
             studio.close_window = lambda: _close(studio, window)
-            window.events.shown += lambda: dress_native_window(window)
+            def dress():
+                dress_native_window(window, studio.options["look"])
+
+            window.events.shown += dress
+            # on a thread of its own: it waits for the window's thread, and the
+            # command that changed the setting holds the studio's lock
+            studio.options.look_changed = lambda: threading.Thread(
+                target=dress, name="dress", daemon=True).start()
             window.events.closing += lambda: close_when_idle(studio, window)
             # on every load: a page loaded again has lost its listeners
             window.events.loaded += lambda: take_drops(studio, window)

@@ -22,6 +22,9 @@ Routes:
 ``POST /api/<command>``   run a `Studio` command, JSON in and out
 ``GET /data/peaks``       the waveform for a stretch of time, binary
 ``GET /data/image``       the spectrogram for a stretch of time, binary
+``GET /data/excerpt``     the sound of the line that was clicked on the page of the
+                          checks, ``?n=`` its number, as a WAV. ``of=survey`` in the
+                          two above gives the waveform and the spectrogram of that
 ``GET /events``           a stream of what changed (server-sent events)
 """
 from __future__ import annotations
@@ -31,6 +34,7 @@ import json
 import logging
 import mimetypes
 import queue
+import re
 import secrets
 import socket
 import sys
@@ -62,25 +66,34 @@ KEEPALIVE_SECONDS = 15.0
 REFUSED_BODY_LIMIT = 4 * 1024 * 1024
 
 
-def theme_css() -> str:
+def theme_css(look: str = "dark") -> str:
     """Every colour in `kudiostudio.theme` as a CSS custom property:
-    BASE_COLOR becomes ``--base``, PRIMARY_SOFT ``--primary-soft``; and each
-    of the TEXT_SETS under ``:root[data-text="bright"]`` and the like."""
-    lines = [":root {"]
-    for name in sorted(dir(theme)):
-        value = getattr(theme, name)
-        if not name.isupper() or not isinstance(value, str):
-            continue
-        if not (value.startswith("#") or value.startswith("rgba(")):
-            continue
-        css = name[:-len("_COLOR")] if name.endswith("_COLOR") else name
-        lines.append(f"  --{css.lower().replace('_', '-')}: {value};")
-    lines.append("}")
-    # the other text colours, for the page to switch to by an attribute
-    for name, colours in theme.TEXT_SETS.items():
-        if colours:
-            body = " ".join(f"--{key}: {value};" for key, value in colours.items())
-            lines.append(f':root[data-text="{name}"] {{ {body} }}')
+    BASE_COLOR becomes ``--base``, PRIMARY_SOFT ``--primary-soft``, the
+    SERIES_COLORS ``--series-1`` and on.
+
+    Both looks are in it, each under ``:root[data-theme="dark"]`` or
+    ``"light"`` for the page to switch between, with its TEXT_SETS under
+    ``[data-text="bright"]`` and the like. *look* is also the plain ``:root``,
+    which is what the page has until its first state arrives: without it a
+    window kept dark would open white."""
+    lines = []
+    for name, sets in theme.TEXT_SETS.items():
+        chosen = f':root[data-theme="{name}"]'
+        lines += [f":root, {chosen} {{" if name == look else f"{chosen} {{",
+                  f"  color-scheme: {name};"]
+        for key in sorted(filter(str.isupper, dir(theme))):
+            value = theme.in_look(key, name)
+            if not isinstance(value, str) or key == "SPECTRUM_MAP":
+                continue
+            css = key[:-len("_COLOR")] if key.endswith("_COLOR") else key
+            lines.append(f"  --{css.lower().replace('_', '-')}: {value};")
+        lines += [f"  --series-{n}: {value};" for n, value in
+                  enumerate(theme.in_look("SERIES_COLORS", name), 1)]
+        lines.append("}")
+        for text, colours in sets.items():
+            if colours:
+                body = " ".join(f"--{key}: {value};" for key, value in colours.items())
+                lines.append(f'{chosen}[data-text="{text}"] {{ {body} }}')
     return "\n".join(lines) + "\n"
 
 
@@ -116,6 +129,9 @@ BLOCKED_PORTS = frozenset({
 class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
+    #: connections that wait to be taken. The page asks for several things at once, and with
+    #: socketserver's 5 Windows refuses the sixth while this process is busy
+    request_queue_size = 128
 
     def __init__(self, studio: Studio, port: int = 0):
         self.studio = studio
@@ -248,7 +264,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             return self._page(query)
         if path == "/theme.css":
-            return self._send(HTTPStatus.OK, theme_css().encode(), "text/css; charset=utf-8")
+            css = theme_css(self.server.studio.options["look"])
+            return self._send(HTTPStatus.OK, css.encode(), "text/css; charset=utf-8")
         if path == "/icons.json":
             return self._json(HTTPStatus.OK, SHAPES)
         if path == "/colormap.bin":
@@ -266,6 +283,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._peaks(query)
         if path == "/data/image":
             return self._image(query)
+        if path == "/data/excerpt":
+            return self._excerpt(query)
         if path == "/events":
             return self._events()
         return self._refuse(HTTPStatus.NOT_FOUND, "no such page")
@@ -344,11 +363,21 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             return default
 
+    def _plotted(self, query):
+        """Who has what the plot shows: the window, or the panel that ``of`` names. None for
+        any other name, which must not come back as the clip that is open."""
+        of = query.get("of", [""])[0]
+        studio = self.server.studio
+        return studio if not of else studio.panel(of) if of == "survey" else None
+
     def _peaks(self, query) -> None:
+        plotted = self._plotted(query)
+        if plotted is None:
+            return self._refuse(HTTPStatus.BAD_REQUEST, "nothing of that name to plot")
         t0 = self._number(query, "t0", 0.0)
         t1 = self._number(query, "t1", 0.0)
         columns = int(np.clip(self._number(query, "columns", 800), 1, 16384))
-        result, version = self.server.studio.peaks(t0, t1, columns)
+        result, version = plotted.peaks(t0, t1, columns)
         if result is None:
             return self._send(HTTPStatus.OK, b"", "application/octet-stream",
                               {"X-Kudio-Version": str(version), "X-Kudio-Kind": "empty"})
@@ -361,6 +390,9 @@ class Handler(BaseHTTPRequestHandler):
                    })
 
     def _image(self, query) -> None:
+        plotted = self._plotted(query)
+        if plotted is None:
+            return self._refuse(HTTPStatus.BAD_REQUEST, "nothing of that name to plot")
         t0 = self._number(query, "t0", 0.0)
         t1 = self._number(query, "t1", 0.0)
         columns = int(np.clip(self._number(query, "columns", 800), 1, 8192))
@@ -368,7 +400,7 @@ class Handler(BaseHTTPRequestHandler):
         y0 = self._number(query, "y0", 0.0)
         y1 = self._number(query, "y1", float("inf"))
         try:
-            img, version = self.server.studio.image()
+            img, version = plotted.image()
         except Exception as e:  # noqa: BLE001 - a view kudio cannot make
             log.warning("analysis failed: %s", e)
             return self._refuse(HTTPStatus.UNPROCESSABLE_ENTITY, f"{type(e).__name__}: {e}")
@@ -404,6 +436,24 @@ class Handler(BaseHTTPRequestHandler):
             # kilobytes for 256 bands
             headers["X-Kudio-Bands-Hz"] = ",".join(f"{f:.1f}" for f in img.bands_hz)
         self._send(HTTPStatus.OK, part.pixels.tobytes(), "application/octet-stream", headers)
+
+    def _excerpt(self, query) -> None:
+        """The sound, or the bytes of it that a player asks for when it goes to a place
+        that it has not loaded."""
+        sound = self.server.studio.panel("survey").excerpt(self._number(query, "n", -1))
+        if sound is None:
+            return self._refuse(HTTPStatus.NOT_FOUND, "no longer there")
+        headers = {"Accept-Ranges": "bytes"}
+        asked = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+        if not asked:
+            return self._send(HTTPStatus.OK, sound, "audio/wav", headers)
+        first = int(asked[1])
+        last = min(int(asked[2] or len(sound)), len(sound) - 1)
+        if first > last:
+            return self._send(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE, b"", "audio/wav",
+                              {"Content-Range": f"bytes */{len(sound)}"})
+        headers["Content-Range"] = f"bytes {first}-{last}/{len(sound)}"
+        self._send(HTTPStatus.PARTIAL_CONTENT, sound[first:last + 1], "audio/wav", headers)
 
     # ------------------------------------------------------------ events
 

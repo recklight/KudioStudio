@@ -34,6 +34,8 @@ class MetricsPanel(WebPanel):
         self._rows_version = -1
         #: what the last inspection found, in kudio's words; None before one
         self._problems: Optional[List[str]] = None
+        #: whether that was on more than one channel mixed into one
+        self._mixed = False
         #: (text, warn) under the DNSMOS button
         self._dnsmos: Optional[Tuple[str, bool]] = None
         self._installed: Dict[str, bool] = {}
@@ -44,19 +46,17 @@ class MetricsPanel(WebPanel):
                 "dnsmos": list(self._dnsmos) if self._dnsmos else None}
 
     def _findings(self) -> Optional[List]:
-        """[text, warn] under the Inspect button, in the window's language.
-
-        Each finding is translated on its own, the bullet outside it: handed
-        the whole list, the translation read the bullet as part of the first
-        finding's count. Made on every call, so a change of language lists
-        them again in the new one.
+        """[text, warn] under the Inspect button, a line for each finding, in
+        the window's language. Made on every call, so a change of language
+        lists them again in the new one.
         """
         if self._problems is None:
             return None
         language = self.studio.language
         if not self._problems:
-            return [i18n.translate(metrics.NOTHING_WRONG, language), False]
-        return ["\n".join("· " + i18n.translate(p, language) for p in self._problems), True]
+            return [i18n.translate(metrics.NOTHING_IN_THE_MIX if self._mixed
+                                   else metrics.NOTHING_WRONG, language), False]
+        return ["\n".join(i18n.translate(p, language) for p in self._problems), True]
 
     @command
     def describe(self) -> Dict:
@@ -95,6 +95,7 @@ class MetricsPanel(WebPanel):
             self.report(f"Inspection failed — {type(e).__name__}: {e}")
             return self.info()
         rows, self._problems = metrics.inspect_rows(report, lines)
+        self._mixed = self.session.mixed_from > 1
         self._fill(rows)
         self.report("Inspection complete.")
         return self.info()

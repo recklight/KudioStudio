@@ -253,7 +253,9 @@ for (const plot of [wave, spec]) plot.setSelection([0.2, 0.6]);
 seen.painted = [painted(wave), painted(spec)];
 drag(spec, 0.1, 0.3);
 """)
-    for rects in seen["painted"]:
+    # the ground first, margins and all, and over it the one stretch
+    for ground, *rects in seen["painted"]:
+        assert ground[0] < 0 and ground[1] > 1
         assert len(rects) == 1
         assert rects[0] == pytest.approx([0.2, 0.6])
     assert seen["select"] == [pytest.approx([0.1, 0.3])]

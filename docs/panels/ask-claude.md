@@ -31,7 +31,7 @@ changed says so above it.
 
 ## Your key
 
-The panel runs on your own API key. In **Edit → Settings…**, under **Claude**,
+The panel runs on your own API key. In **File → Settings…**, under **Claude**,
 **Get a key…** opens the Claude Console in the browser, where keys are made.
 Paste the key into **API key**, then **Save the key** and **Test**. Test lists
 the models the key can use, which costs nothing, and says how many there are.
@@ -65,7 +65,7 @@ to Automatic.
 
 | The status line says | Meaning |
 |---|---|
-| No API key yet. Add yours in Edit → Settings… | no key is saved, none is in the environment, and Test has not found one |
+| No API key yet. Add yours in File → Settings… | no key is saved, none is in the environment, and Test has not found one |
 | The API key was refused, or there is none. | the key is wrong or has been revoked; make a new one in the Console |
 | This key may not use ‹model›. | the key's organisation cannot use that model; choose another, or Automatic |
 | The account behind this key has no credit left. | the account needs credit in the Console |

@@ -9,10 +9,9 @@ import { t } from "./i18n.js";
 
 const NS = "http://www.w3.org/2000/svg";
 
-/** Series colours: the window's cyan first, then hues far enough from it
- *  and from each other to tell a dozen folders apart on the dark canvas. */
-export const SERIES_COLORS = ["#1fc6f0", "#f5a623", "#8bd346", "#ef6f9a", "#b18cff",
-                              "#4fd1c5", "#ff8a5c", "#d9d65a", "#7aa7ff", "#c0c8d2"];
+/** One for each series, by its place among them: the ten of theme.py. */
+const SERIES_COLORS = 10;
+const seriesColor = (i) => `var(--series-${(i % SERIES_COLORS) + 1})`;
 
 /** The drawing's own units; the SVG scales to its box and keeps this shape. */
 const W = 900;
@@ -20,6 +19,8 @@ const H = 400;
 const M = { left: 64, right: 16, top: 12, bottom: 34 };
 /** How near, in drawing units, a point has to be to the mouse to be found. */
 const PICK = 10;
+/** How far the points stay from the ends of the axis. */
+const EDGE = 12;
 /** A drag narrower than this is a click. */
 const DRAG = 6;
 
@@ -65,7 +66,7 @@ function nearest(xs, x) {
  *                readout
  * @param opts    { xLabel, yLabel, logX, points, spans: [[x0, x1]],
  *                  xTicks(lo, hi, pixels, spacing), xTick(v, step), xRead(v),
- *                  yRead(v), onPick(series, index) }
+ *                  yRead(v), onPick(series, index, click) }
  *                points draws a dot per value, flagged ones ringed, rather
  *                than a line; spans are shaded, the timeline's gaps
  * @returns       a div: the legend, the drawing and a line that reads out
@@ -98,7 +99,7 @@ export function chart(series, opts = {}) {
     const key = document.createElement("button");
     key.type = "button";
     key.className = "chart-key";
-    key.style.setProperty("--key", SERIES_COLORS[i % SERIES_COLORS.length]);
+    key.style.setProperty("--key", seriesColor(i));
     key.textContent = s.name;
     key.addEventListener("click", () => {
       if (hidden.has(i)) hidden.delete(i); else hidden.add(i);
@@ -140,6 +141,11 @@ export function chart(series, opts = {}) {
     const pad = (y1 - y0) * 0.05;
     y0 -= pad;
     y1 += pad;
+    if (opts.points && !range) {              // or the first and the last would be cut in half
+      const room = ((x1 - x0) * EDGE) / (a.w - 2 * EDGE);
+      x0 -= room;
+      x1 += room;
+    }
     const lx = (v) => (opts.logX ? Math.log10(v) : v);
     const X = (v) => a.x + ((lx(v) - lx(x0)) / (lx(x1) - lx(x0))) * a.w;
     const Y = (v) => a.y + a.h - ((v - y0) / (y1 - y0)) * a.h;
@@ -152,12 +158,16 @@ export function chart(series, opts = {}) {
     const clip = shape("clipPath", { id: clipId }, shape("defs", {}, root));
     shape("rect", { x: a.x, y: a.y, width: a.w, height: a.h }, clip);
     shape("rect", { x: a.x, y: a.y, width: a.w, height: a.h, rx: 6, class: "chart-area" }, root);
+    // one path for them all: folders that take turns have gaps that overlap,
+    // and a shade laid ten times over is solid
+    let spans = "";
     for (const [s0, s1] of opts.spans ?? []) {
       const p = X(Math.max(s0, x0));
       const q = X(Math.min(s1, x1));
-      if (q > p) shape("rect", { x: p, y: a.y, width: Math.max(q - p, 1.5), height: a.h,
-                               class: "chart-span" }, root);
+      const w = Math.max(q - p, 1.5);
+      if (q > p) spans += `M${p} ${a.y}h${w}v${a.h}h${-w}z`;
     }
+    if (spans) shape("path", { d: spans, class: "chart-span" }, root);
     const xt = opts.logX ? { values: logTicks(x0, x1, a.w), step: 0 }
                          : (opts.xTicks ?? ticks)(x0, x1, a.w, 110);
     for (const v of xt.values) {
@@ -185,7 +195,7 @@ export function chart(series, opts = {}) {
     const plotted = shape("g", { "clip-path": `url(#${clipId})` }, root);
     series.forEach((s, i) => {
       if (!visible(i)) return;
-      const color = SERIES_COLORS[i % SERIES_COLORS.length];
+      const color = seriesColor(i);
       const g = shape("g", { class: "chart-series" }, plotted);
       if (opts.points) {
         s.x.forEach((x, j) => {
@@ -244,8 +254,10 @@ export function chart(series, opts = {}) {
     readout.textContent = idle;
   };
   let dragFrom = null;
+  let still = false;                    // it was let go where it was pressed
 
   root.addEventListener("pointerdown", (e) => {
+    still = false;
     const [px, py] = point(e);
     if (!geo || !inside(px, py) || e.button !== 0) return;
     dragFrom = px;
@@ -298,8 +310,12 @@ export function chart(series, opts = {}) {
       draw();
       return;
     }
-    const hit = opts.onPick && pick(px, py);
-    if (hit) opts.onPick(...hit);
+    still = true;
+  });
+  // which, unlike the pointer's own events, says whether it is the second of a double click
+  root.addEventListener("click", (e) => {
+    const hit = still && opts.onPick && pick(...point(e));
+    if (hit) opts.onPick(...hit, e);
   });
   root.addEventListener("pointerleave", () => { if (dragFrom === null) quiet(); });
   root.addEventListener("dblclick", () => {

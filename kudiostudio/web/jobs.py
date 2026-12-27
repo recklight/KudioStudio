@@ -3,9 +3,9 @@
 
 A panel hands a function to `Jobs.run`; it runs on a thread of its own, and
 its result comes back to the panel under the Studio's lock, where touching
-the session is safe. One job per owner at a time, and none can be stopped
-half-way -- a kudio call has no point to stop it at -- so closing the window
-waits for them (see `running`).
+the session is safe. One job per owner at a time. A kudio call has no point to
+stop it at, so closing the window waits for the jobs (see `running`), except
+where the panel can stop its own (`WebPanel.stop_job`).
 
 The page hears about it through events: ``job`` when an owner starts or
 stops being busy, ``progress`` for a line of how far along it is.
