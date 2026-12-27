@@ -326,7 +326,8 @@ def begun(begin):
 @pytest.fixture
 def page(begin):
     p = begin()
-    p.run("""await until(() => labelled("Start checking") && answered.includes("survey.missing"));""")
+    p.run("""await until(() => labelled("Start checking") && answered.includes("survey.missing")
+                              && asked.length === answered.length);""")
     return p
 
 
@@ -357,9 +358,10 @@ def drop(page, studio, *paths):
     paths = [str(p) for p in paths]
     studio.events.publish("dropped", paths=paths, unplaced=[],
                           folders=[p for p in paths if Path(p).is_dir()])
+    page.catch_up(studio)           # they can be on the page already, from the last time
     page.run("""await until(() => $("check-start").textContent.includes(name)
-                  && !labelled("Stop") && labelled("Start checking")?.disabled === false);""",
-             name=paths[0])
+                  && !labelled("Stop") && labelled("Start checking")?.disabled === false
+                  && asked.length === answered.length);""", name=paths[0])
 
 
 def check(page, studio, *paths):
@@ -505,9 +507,11 @@ def test_a_take_that_begins_late_has_its_stop_in_view(page, studio):
     assert page.run("""return $("app").dataset.page;""") == "edit"
 
 
-def test_the_keys_are_those_of_the_page_on_show(page, studio, called):
+def test_the_keys_are_those_of_the_page_on_show(page, studio, called, monkeypatch):
     """None of them reaches the clip on the other page, and the browser is kept from saving
     the page or finding in it. Copying what is marked is left to it."""
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
     kept = page.run("""
         const ctrl = { ctrlKey: true };
         const field = Object.assign(document.createElement("input"), { type: "text" });
@@ -517,6 +521,7 @@ def test_the_keys_are_those_of_the_page_on_show(page, studio, called):
                 type("F1")];""")
     assert kept == [False, False, False, True, True, True, False, False, False, True, True]
     page.run("""await until(() => answered.includes("open_guide"));""")
+    assert opened == ["https://recklight.github.io/KudioStudio/"]
     page.catch_up(studio)
     assert not any(called(name) for name in ("toggle_play", "delete", "undo", "save"))
     page.run("""type("o", { ctrlKey: true }); await until(() => document.body.children.length);
@@ -1775,7 +1780,7 @@ def test_only_the_last_click_plays(page, studio, rec, called, monkeypatch):
                 await until(() => $("excerpt-said").textContent === "Reading…");
                 line("2_holes").dispatch("click");
                 await until(() => !sounds[0].paused);""")
-    assert began.is_set()
+    assert began.wait(20)
     go.set()
     page.run("""await until(() => answered.filter((a) => a === "survey.look").length === 2);""")
     page.catch_up(studio)
@@ -1785,7 +1790,7 @@ def test_only_the_last_click_plays(page, studio, rec, called, monkeypatch):
     began, go = slow(monkeypatch)
     page.run("""lines().find((l) => l.textContent.includes("5_copy")).dispatch("click");
                 await until(() => $("excerpt-said").textContent === "Reading…");""")
-    assert began.is_set()
+    assert began.wait(20)
     page.run("""$("page-edit").dispatch("click");""")
     go.set()
     page.run("""await until(() => answered.filter((a) => a === "survey.look").length === 3);""")
@@ -1954,7 +1959,7 @@ def test_the_other_file_of_two_that_are_the_same(page, studio, rec, called):
         await until(() => $("excerpt-name").textContent === "3_good.wav");
         said.push(button.textContent);
         button.dispatch("click");
-        await until(() => $("excerpt-name").textContent === "5_copy.wav");
+        await until(() => $("excerpt-name").textContent === "5_copy.wav" && !sounds[0].paused);
         return said;""")
     assert seen == [False, "Hear the other file", "Back to the first file"]
     # the line is of the first one, whichever is on show

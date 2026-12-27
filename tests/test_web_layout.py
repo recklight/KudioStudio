@@ -13,6 +13,7 @@ import json
 import re
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -50,6 +51,52 @@ MEASURE = """(() => {
   };
 })()"""
 
+#: Put before the page's own scripts: it counts what they ask the server for, and how much of
+#: that is still to come.
+COUNTED = """
+  const ask = window.fetch;
+  window.asked = window.waiting = 0;
+  window.fetch = async (...args) => {
+    window.asked += 1;
+    window.waiting += 1;
+    try {
+      const response = await ask(...args);
+      await response.clone().arrayBuffer();
+      return response;
+    } finally {
+      window.waiting -= 1;
+    }
+  };"""
+
+#: Ends when all of it is here and drawn. The plots ask 40 ms after they were changed, and
+#: some of what is drawn asks for more.
+QUIET = """(async () => {
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  for (let n = 0; n < 300; n += 1) {
+    const { asked, waiting } = window;
+    await frame();
+    await new Promise((done) => setTimeout(done, 100));
+    if (!waiting && !window.waiting && asked === window.asked) { await frame(); return true; }
+  }
+  return false;
+})()"""
+
+
+def _rest(window) -> None:
+    """Return once the page has done all that it was told to: the answers it asked for are
+    there, so are the events the window sent, and what came of them is drawn."""
+    studio, page, _ = window
+    said = "document.getElementById('status').textContent"
+    assert page.js(QUIET), "the page goes on asking"
+    deadline = time.monotonic() + 30
+    mark = f"checkpoint {time.monotonic_ns()}"
+    studio.say(mark)
+    while page.js(said) != mark:
+        assert time.monotonic() < deadline, "the page does not hear the window"
+        time.sleep(0.02)
+        studio.say(mark)                # another line may have come over it
+    assert page.js(QUIET), "the page goes on asking"
+
 
 def _screenshots():
     spec = importlib.util.spec_from_file_location("_screenshots_for_layout", SCREENSHOTS)
@@ -80,6 +127,8 @@ def window(tmp_path_factory):
     try:
         page = shots.Page(tools, "", scratch, "en")
         page.size(*WINDOW_SIZE)
+        tools.call("Page.enable")
+        tools.call("Page.addScriptToEvaluateOnNewDocument", source=COUNTED)
         page.open(server.url)
         page.click("document.getElementById('page-edit')")      # it begins with the checks
         yield studio, page, scratch
@@ -125,7 +174,7 @@ def _show(window, n: int, size=WINDOW_SIZE) -> dict:
     studio.call("open_files", [paths])
     page.wait(f"document.getElementById('file-list').children.length === {n}",
               what=f"{n} files in the list")
-    page.settle(0.3)
+    _rest(window)
     return page.js(MEASURE)
 
 
@@ -230,15 +279,15 @@ def test_everything_on_the_page_for_one_file_has_its_room(window, size, language
 
     def speak(code):
         studio.call("set_language", [code])
-        page.js("location.reload()")
-        page.wait(f"document.documentElement.lang === '{code.replace('_', '-')}'"
-                  " && document.querySelector('#rail button')", what="the page")
+        page.open(page.js("location.href"))
+        assert page.js("document.documentElement.lang") == code.replace("_", "-")
         page.click("document.getElementById('page-edit')")
+        _rest(window)
 
     speak(language)
     page.js("""document.getElementById('from-check-said').textContent = 'word '.repeat(60);
                document.getElementById('from-check').hidden = false;""")
-    page.settle(0.3)
+    _rest(window)
     assert page.js(MISFITS) == []
     height = "(s) => document.querySelector(s).getBoundingClientRect().height"
     assert page.js(f"['.topbar', '.editbar', '.transport', '.statusbar'].map({height})") == [
@@ -263,7 +312,7 @@ def test_space_plays_after_a_click_on_a_switch_and_moves_one_that_tab_came_to(wi
         for kind in ("keyDown", "keyUp"):
             page.tools.call("Input.dispatchKeyEvent", type=kind, key=name, code=name,
                             windowsVirtualKeyCode=code, **more)
-        page.settle(0.3)
+        _rest(window)
 
     played = []
     plays, studio.commands["toggle_play"] = studio.commands["toggle_play"], lambda: played.append(1)
@@ -273,7 +322,7 @@ def test_space_plays_after_a_click_on_a_switch_and_moves_one_that_tab_came_to(wi
                           .getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()""")
         for kind in ("mousePressed", "mouseReleased"):
             page.tools.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
-        page.settle(0.3)
+        _rest(window)
         clicked = page.js(f"document.activeElement === {loop} && {loop}.checked")
         key(" ", 32)
         assert clicked and page.js(f"{loop}.checked") and played == [1]
@@ -328,6 +377,7 @@ def checks(window, size, zoom):
     page.wait(f"document.documentElement.style.zoom === '{zoom}'", what="the zoom")
     page.click("document.getElementById('page-check')")
     page.js("HTMLMediaElement.prototype.play = async () => {};")        # it is seen, not heard
+    _rest(window)
 
     def ask(body):
         return page.js(f"(() => {{ {CHECKS} {body} }})()")
@@ -343,7 +393,8 @@ def _press(page, key: str, text: str = "", modifiers: int = 0) -> None:
     for kind, typed in (("keyDown", {"text": text} if text else {}), ("keyUp", {})):
         page.tools.call("Input.dispatchKeyEvent", type=kind, key=key, modifiers=modifiers,
                         windowsVirtualKeyCode=code, **typed)
-    page.settle(0.05)
+    # what it scrolled is built again with the next frame
+    page.js("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
 @SIZES
@@ -420,7 +471,7 @@ def test_a_click_on_the_name_of_a_check(window, checks):
         for kind in ("mousePressed", "mouseReleased"):
             page.tools.call("Input.dispatchMouseEvent", type=kind, button="left", clickCount=1,
                             x=at[0] + x * (at[2] - at[0]), y=at[1] + y * (at[3] - at[1]))
-        page.settle(0.05)
+        _rest(window)
         return page.js("document.querySelector('[data-check=tones] input').checked")
     before = ticked_at(".check-name", 0.1, 0.5)
     assert ticked_at(".check-name", 0.1, 0.5) is ticked_at(".check-about", 0.5, 0.5) is before
@@ -470,6 +521,7 @@ def test_the_menu_of_a_button_is_under_it(window):
     studio, page, _ = window
     page.size(*WINDOW_SIZE)
     page.click("document.getElementById('page-check')")
+    _rest(window)
     if page.js("document.getElementById('check-start').hidden"):
         page.click("document.getElementById('found-again')")
     button = "[...document.querySelectorAll('.source button')].at(-1)"
@@ -506,7 +558,7 @@ def test_a_question_outlasts_the_double_click_that_opened_it(window, checks):
     with studio.lock:
         panel._report.seconds = 90.0
         panel._tell()
-    page.settle(0.3)
+    _rest(window)
     page.click("document.getElementById('found-again')")
     left, top, right, bottom = checks("return box(document.querySelector('.check-go .btn.primary'));")
 
@@ -517,7 +569,7 @@ def test_a_question_outlasts_the_double_click_that_opened_it(window, checks):
     asked = "Boolean(document.querySelector('.prompt-backdrop'))"
     click(1)
     click(2)
-    page.settle(0.1)
+    _rest(window)
     try:
         assert page.js(asked) and page.js("document.activeElement.textContent") == "Cancel"
         page.settle(0.6)
@@ -572,6 +624,8 @@ def test_a_long_list_is_left_with_the_tab_key(window, checks):
               " && document.querySelector('.found-more')", what="the results")
     on = """(() => { const e = document.activeElement;
       return e.id || e.closest('.found-line')?.querySelector('.found-file')?.textContent; })()"""
+    _rest(window)
+    _press(page, "Tab")                 # after a click there would be no frame around it
     page.js("document.getElementById('found-list').focus()")
     # it is seen to be there before any line is picked
     assert checks("return getComputedStyle($('found-list')).outlineStyle;") == "solid"
@@ -587,7 +641,7 @@ def test_a_long_list_is_left_with_the_tab_key(window, checks):
       (e) => getComputedStyle(e).outlineStyle);""") == ["none", "solid"]
     # Enter opens the other places in the file, and the key is where it was
     page.js("document.getElementById('found-list').scrollTop = 0")
-    page.settle(0.2)
+    _rest(window)
     page.js("document.querySelector('.found-more').focus()")
     _press(page, "Enter", "\r")
     page.wait("document.querySelector('.found-line.place')", what="the other places")
@@ -615,10 +669,10 @@ def test_the_page_with_nothing_chosen(window, checks, size):
     ticked is not looked at for that."""
     studio, page, _ = window
     studio.panel("survey")._source = studio.panel("survey")._report = None   # as at the start
-    page.js("location.reload()")
-    page.wait("document.querySelector('#rail button')", what="the page")
+    page.open(page.js("location.href"))
     page.click("document.getElementById('page-check')")
     page.wait("document.querySelector('.check-row')", what="the checks")
+    _rest(window)
     got = checks("""
       const card = document.querySelector(".source"), tick = $("start-main").querySelector("input");
       tick.click();
@@ -728,7 +782,7 @@ def test_the_page_of_the_results(window, checks, size, zoom):
       Object.assign(box.style, { flex: 'none', height: '120px' });     // or all of it is in view
       box.scrollTo(200, 60);
     })()""")
-    page.settle(0.2)
+    _rest(window)
     outer, head, name, heights = checks("""
       const lines = all(".figure-line");
       return [box(document.querySelector(".figure-box")), box(lines[0]), box(lines[1].children[0]),
@@ -799,7 +853,7 @@ def test_a_file_opened_from_the_checks_fills_its_plot(window, checks, monkeypatc
                   " && !document.getElementById('excerpt-edit').disabled", what=f"the preview of {name}")
         page.click("document.getElementById('excerpt-edit')")
         page.wait(f"document.getElementById('file-name').textContent === '{name}'", what=f"{name} to edit")
-        page.settle()
+        _rest(window)
         seen.append(page.js(OPENED))
         page.click("document.getElementById('page-check')")
     assert [name for name, _, _ in seen] == list(levels)
@@ -825,7 +879,7 @@ def looks(window):
         for look in ("light", "dark"):
             studio.call("options.set", ["look", look])
             page.wait(f"document.documentElement.dataset.theme === '{look}'", what=look)
-            page.settle(0.3)
+            _rest(window)
             seen[look] = page.js(js)
         return seen
 
@@ -879,7 +933,7 @@ def test_the_trace_fades_to_its_middle_in_the_dark_look_only(window, looks):
     kudio.save_wave(path, 0.5 * np.random.default_rng(1).uniform(-1, 1, 40000).astype(np.float32), 8000)
     studio.call("open_files", [[str(path)]])
     page.wait("document.getElementById('file-name').textContent === 'noise.wav'", what="the file")
-    page.settle()
+    _rest(window)
     seen = looks("""(() => {
       const at = (id, x, y) => {
         const c = document.getElementById(id);
@@ -911,6 +965,7 @@ def test_what_is_long_in_a_panel_goes_on_the_next_line(window):
     wide, cut, lines, named = {}, [], 0, 0
     for tool in tools:
         page.tool(tool)
+        _rest(window)
         room, wanted, count, buttons = page.js("""(() => {
           const panel = document.getElementById('panel');
           const said = [...panel.querySelectorAll('.readout-line, .verdict, .hint, .scope-line')]

@@ -293,6 +293,7 @@ globalThis.fetch = async (url, options = {}) => {
   return response;
 };
 
+const heard = [];       // the events, once the page has been through each
 const streams = [];
 globalThis.EventSource = class {
   constructor(url) {
@@ -308,7 +309,10 @@ globalThis.EventSource = class {
         while ((end = pending.indexOf("\n\n")) >= 0) {
           const block = pending.slice(0, end);
           pending = pending.slice(end + 2);
-          if (block.startsWith("data: ")) this.onmessage?.({ data: block.slice(6) });
+          if (block.startsWith("data: ")) {
+            this.onmessage?.({ data: block.slice(6) });
+            heard.push(block.slice(6));
+          }
         }
       }
     }).catch(() => this.onerror?.());
@@ -350,8 +354,8 @@ async function agree() {
   await until(() => { form.dispatch("submit"); return !document.body.children.length; });
 }
 
-const scope = { $, plots, asked, answered, fetched, until, drawing, RIGHT_GUTTER, onDocument,
-                press, agree };
+const scope = { $, plots, asked, answered, fetched, heard, until, drawing, RIGHT_GUTTER,
+                onDocument, press, agree };
 const AsyncFunction = (async () => {}).constructor;
 const reply = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 reply({ value: "ready" });
@@ -413,11 +417,13 @@ class Page:
 
     def catch_up(self, studio) -> None:
         """Return once the page has handled every event sent so far: a line
-        for the status bar goes out after them, and the page shows it."""
+        for the status bar goes out after them. The bar itself does not tell:
+        another line can be there right after this one, and a page that opens
+        asks for the last one, whatever is still on its way to it."""
         self._marks += 1
         mark = f"checkpoint {self._marks}"
         studio.say(mark)
-        self.run('await until(() => $("status").textContent === mark);', mark=mark)
+        self.run('await until(() => heard.some((event) => event.includes(`"${mark}"`)));', mark=mark)
 
     def close(self):
         self.process.stdin.close()
@@ -1631,18 +1637,20 @@ def test_a_drop_asks_before_an_edit_is_lost(page, studio, tone, tmp_path):
     studio.session.set_audio(studio.session.y * 0.5, SR, undo_label="gain",
                              keep_original=True)
     page.catch_up(studio)
-    studio.events.publish("dropped", paths=[other], unplaced=[])
-    assert page.run(AFTER_DROP) == [1, 0]                       # asked, nothing opened
+
+    def drop(paths, unplaced):
+        studio.events.publish("dropped", paths=paths, unplaced=unplaced)
+        page.catch_up(studio)
+        return page.run(AFTER_DROP)
+    assert drop([other], []) == [1, 0]                          # asked, nothing opened
     page.run("press();")                                        # Cancel has the focus
     assert page.run(AFTER_DROP) == [0, 0]
     assert studio.session.name == "tone.wav" and studio.session.has_unsaved_audio()
 
     # a name alone replaces nothing, so there is nothing to ask
-    studio.events.publish("dropped", paths=[], unplaced=["100%25.wav"])
-    assert page.run(AFTER_DROP) == [0, 1]
+    assert drop([], ["100%25.wav"]) == [0, 1]
 
-    studio.events.publish("dropped", paths=[other], unplaced=[])
-    assert page.run(AFTER_DROP) == [1, 1]
+    assert drop([other], []) == [1, 1]
     page.run("""
         await agree();
         await until(() => answered.filter((n) => n === "open_dropped").length === 2);
@@ -1659,6 +1667,7 @@ def test_a_drop_right_after_a_revert_asks_too(page, studio, tone, tmp_path):
     page.catch_up(studio)
     assert page.run("""return $("file-unsaved").hidden;""")
     studio.events.publish("dropped", paths=[_wave(tmp_path / "other.wav", noise(SR))], unplaced=[])
+    page.catch_up(studio)
     assert page.run(AFTER_DROP) == [1, 0]
     assert page.run("press();" + AFTER_DROP) == [0, 0] and studio.session.name == "tone.wav"
 
@@ -1924,21 +1933,22 @@ def test_a_warning_said_before_the_page_opened_is_shown_as_one(studio, tmp_path)
     if node is None:
         pytest.skip("node is not installed")
     studio.say("bad.wav was not opened", warn=True)
-    about = studio.commands["about"]
+    about, seen = studio.commands["about"], threading.Event()
 
-    def later():                              # "Ready." up long enough to be seen
-        time.sleep(0.3)
+    def later():                              # "Ready." is up until it was seen
+        assert seen.wait(20)
         return about()
     studio.commands.update(about=later, first_page=lambda: {"page": "edit", "tool": ""})
     server = LocalServer(studio, 0)
     server.start()
     page = Page(node, server, tmp_path / "page.mjs")
     try:
+        assert page.run("""return $("status").classList.contains("warn");""") is False
+        seen.set()
         assert page.run("""
-            const plain = $("status").classList.contains("warn");
             await until(() => $("status").textContent !== "Ready.");
-            return [plain, $("status").textContent, $("status").classList.contains("warn")];
-        """) == [False, "bad.wav was not opened", True]
+            return [$("status").textContent, $("status").classList.contains("warn")];
+        """) == ["bad.wav was not opened", True]
     finally:
         page.close()
         server.close()
@@ -1970,13 +1980,13 @@ def test_a_line_said_while_the_page_opens_is_not_replaced_by_an_older_one(studio
     if node is None:
         pytest.skip("node is not installed")
     studio.say("an older line")
-    about = studio.commands["about"]
+    about, seen, heard = studio.commands["about"], threading.Event(), threading.Event()
 
     def overtaken():
         answer = about()                      # the older line, as said so far
-        time.sleep(0.3)                       # "Ready." up long enough to be seen
+        assert seen.wait(20)                  # "Ready." is up until then
         studio.say("a newer line")            # out to the page before the answer is
-        time.sleep(0.5)
+        assert heard.wait(20)
         return answer
 
     studio.commands.update(about=overtaken, first_page=lambda: {"page": "edit", "tool": ""})
@@ -1984,12 +1994,13 @@ def test_a_line_said_while_the_page_opens_is_not_replaced_by_an_older_one(studio
     server.start()
     page = Page(node, server, tmp_path / "page.mjs")
     try:
-        shown = page.run("""
+        seen.set()
+        page.run("""await until(() => $("status").textContent === "a newer line");""")
+        heard.set()
+        assert page.run("""
             await until(() => answered.includes("about"));
-            await new Promise((done) => setTimeout(done, 200));
             return $("status").textContent;
-        """)
-        assert shown == "a newer line"
+        """) == "a newer line"
     finally:
         page.close()
         server.close()

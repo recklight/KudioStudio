@@ -144,6 +144,12 @@ def test_elsewhere_the_app_id_is_a_no_op(monkeypatch):
     assert entry.set_windows_app_id() is False
 
 
+def test_the_suite_opens_no_browser():
+    import webbrowser
+    for name in ("open", "open_new", "open_new_tab"):       # looked at, not called
+        assert getattr(webbrowser, name).__module__ != "webbrowser"
+
+
 def test_the_user_guide_opens_in_the_windows_language(studio, monkeypatch):
     from kudiostudio.web import studio as studio_module
     opened = []

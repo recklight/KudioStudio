@@ -330,8 +330,10 @@ class Page:
         time.sleep(seconds)
 
     def open(self, url: str) -> None:
+        # the browser says that it is on its way there, and the page before can still answer
+        self.js("window.left = true")
         self.tools.call("Page.navigate", url=url)
-        self.wait("document.querySelector('#rail button')", what="the tool rail")
+        self.wait("!window.left && document.querySelector('#rail button')", what="the tool rail")
 
     def turn(self, name: str) -> None:
         """To the page "check", which the window opens with, or to "edit"."""

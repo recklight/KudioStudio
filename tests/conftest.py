@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import sys
+import webbrowser
 from pathlib import Path
 
 import numpy as np
@@ -44,6 +45,16 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "learned" in item.keywords:
             item.add_marker(skip)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_browser():
+    """The suite opens no page in the browser of whoever runs it. For the whole run and not
+    test by test: a server that outlives its test can still be asked for the guide."""
+    with pytest.MonkeyPatch.context() as patch:
+        for name in ("open", "open_new", "open_new_tab"):
+            patch.setattr(webbrowser, name, lambda *args, **kwargs: True)
+        yield
 
 
 @pytest.fixture
