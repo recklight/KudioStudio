@@ -36,9 +36,9 @@ from kudio.core.inspection import Gap
 from kudiostudio.session import file_digest
 from kudiostudio.tools import outliers, survey
 from kudiostudio.tools.background import Changes, Noise
-from kudiostudio.tools.checks import (BETWEEN, HEADER, LATER, LENGTH, LISTED, LOOK, MOST_CHUNKS,
-                                      NOTE, SAMPLES, TWO_FILES, UNSURE, UNUSABLE, Check, Finding,
-                                      Kind, Outcome, Part, Take, stamp)
+from kudiostudio.tools.checks import (BETWEEN, HEADER, LATER, LENGTH, LISTED, LOOK, LOST,
+                                      MOST_CHUNKS, NOTE, SAMPLES, TWO_FILES, UNSURE, UNUSABLE,
+                                      Check, Finding, Kind, Outcome, Part, Take, stamp)
 from kudiostudio.tools.params import Param
 
 #: a sample at or over this is at full scale, as `kudio.audio_report` has it
@@ -260,13 +260,13 @@ def gated_loudness(blocks: np.ndarray) -> float:
     return mean(loud & (blocks > mean(loud) - 10.0)) if len(blocks) else math.nan
 
 
-def _blocks(part: Part) -> np.ndarray:
-    """The loudness of every 0.4 s that begins in *part*, 0.1 s from one to the next. What is
-    before the part is there for the filter in front of the measurement to settle on."""
-    y, start = part.mean(RUN_ON)
+def _blocks(y: np.ndarray, offset: int, part: Part) -> np.ndarray:
+    """The loudness of every 0.4 s that begins in *part*, 0.1 s from one to the next, by *y*,
+    which begins at frame *offset* of the file. What is before the part is there for the filter
+    in front of the measurement to settle on."""
     if len(y) < round(kudio.MOMENTARY * part.sr):
         return np.empty(0)
-    hop, offset = round(0.1 * part.sr), round(start * part.sr)
+    hop = round(0.1 * part.sr)
     lufs = kudio.loudness_over_time(y, part.sr, window=kudio.MOMENTARY, hop=0.1).lufs
     return lufs[math.ceil((part.first - offset) / hop):math.ceil((part.last - offset) / hop)]
 
@@ -348,16 +348,22 @@ class Level(Check):
         return kudio.audio_report(y, sr, clip_run=int(self.settings["clip_run"]))
 
     def measure(self, part: Part) -> Optional[Dict[str, Any]]:
-        y, start = part.mean(RUN_ON)
+        average, start = part.mean(RUN_ON)
         offset, top = round(start * part.sr), TOP.get(part.subtype, 1.0)
         first, last = (at - offset for at in (part.first, part.last))
 
         def own(y: np.ndarray) -> slice:
             return slice(*(until_the_run_ends(y, at, part.sr, top) for at in (first, last)))
-        cut = own(y)
+        cut = own(average)
         if cut.start == cut.stop:
             return None                             # inside one long clipped run
-        y = y[cut]
+        y, begin = average[cut], offset + cut.start
+
+        def sound(y: np.ndarray, beside: np.ndarray, report: kudio.AudioReport) -> Tuple[Any, Any]:
+            """The loudness, which the report has of a file read whole, and the spectrum."""
+            return (report.lufs if part.whole else _blocks(beside, offset, part),
+                    survey.take_spectrum(y, part.sr))
+        report, heard, lost = self._report(y, part.sr), part.heard()[0], None
         both = part.together()[0]
         every, alone = self.settings["every_channel"], both.shape[1] == 1
         channels = []
@@ -377,29 +383,35 @@ class Level(Check):
                 "levels": _levels(x, part.sr), **_by_seconds(x, offset + cut.start, part.sr),
                 "report": self._report(x, part.sr)
                 if len(x) and not alone and (every or i == part.loudest()) else None})
-        return {"report": self._report(y, part.sr), "channels": channels, "frames": len(y),
-                # the report has it of a file read whole
-                "blocks": None if part.whole else _blocks(part),
-                "spectrum": survey.take_spectrum(y, part.sr), "heard": part.heard()[0],
-                "loudest": part.loudest(),
+            if i == heard and len(x):
+                lost = sound(x, beside, channels[-1]["report"])
+        return {"report": report, "channels": channels, "frames": len(y),
+                "sound": sound(y, average, report), "lost": lost, "heard": heard,
+                "average": _by_seconds(y, begin, part.sr), "loudest": part.loudest(),
                 "same": kudio.same_channels(*both.T) if both.shape[1] == 2 and part.whole else None}
 
     def conclude(self, take: Take, measured: Sequence[Any]) -> Outcome:
         parts_read, measured = len(measured), [m for m in measured if m]
         mean = whole_report([m["report"] for m in measured])
-        if measured[0]["blocks"] is not None:
-            mean = replace(mean, lufs=gated_loudness(np.concatenate(
-                [m["blocks"] for m in measured])))
-        spectra = [(m["spectrum"], m["frames"]) for m in measured if m["spectrum"] is not None]
+        #: of each channel its parts, the lowest and the highest sample, and the report
+        each, full = list(zip(*(m["channels"] for m in measured))), self.settings["every_channel"]
+        lengths = _lengths(take.info.frames, take.info.sr)
+        # the limit of `Part.heard`, and by all of the file: by most of its parts, a long one
+        # with pauses would come out otherwise than the same read whole
+        moves = [_seconds(parts, lengths)[0] for parts in (*each, [m["average"] for m in measured])]
+        lost = moves[-1] < max(moves) - LOST
+        sounds = [lost and m["lost"] or m["sound"] for m in measured]
+        loudness = [loud for loud, _ in sounds]
+        spectra = [(s, m["frames"]) for (_, s), m in zip(sounds, measured) if s is not None]
         values = {
-            "peak_dbfs": mean.peak_dbfs, "rms_dbfs": mean.rms_dbfs, "lufs": mean.lufs,
+            "peak_dbfs": mean.peak_dbfs, "rms_dbfs": mean.rms_dbfs,
+            "lufs": gated_loudness(np.concatenate(loudness)) if np.ndim(loudness[0])
+            else loudness[0],
             "clipped": int(mean.clipped_samples), "full_scale": int(mean.full_scale_samples),
             "grid_bits": float(mean.grid_bits), "band_limited": bool(mean.band_limited),
             "band_edge_hz": float(mean.band_edge_hz), "source_rates": tuple(mean.source_rates),
             "problems": list(mean.problems()),
             "spectrum": _averaged(spectra)}
-        #: of each channel its parts, the lowest and the highest sample, and the report
-        each, full = list(zip(*(m["channels"] for m in measured))), self.settings["every_channel"]
         ends = [(min(p["low"] for p in parts), max(p["high"] for p in parts)) for parts in each]
         own = [[p["report"] for p in parts if p["report"]] for parts in each]
         own = [whole_report(reports) if full and reports else mean for reports in own]
@@ -422,7 +434,6 @@ class Level(Check):
         if take.info.frames < BAND_FRAMES:
             found.append(self.found("short", take.info.frames, value=take.info.frames,
                                     threshold=BAND_FRAMES))
-        lengths = _lengths(take.info.frames, take.info.sr)
 
         def weighed(r: kudio.AudioReport, parts: Sequence[Mapping[str, Any]]
                     ) -> Tuple[kudio.AudioReport, float]:
@@ -1228,7 +1239,7 @@ class Unlike(Check):
                        "The SNR was not compared: there is no figure of it for this file."),
         "no-spectrum": Kind("Spectrum not compared", NOTE,
                             "The spectrum was not compared: this file has none, as when it is "
-                            "silent or very short."),
+                            "very short."),
         "other-rate": Kind("Spectrum not compared, at a lower rate", NOTE,
                            "The spectrum was not compared: most of the files have a higher "
                            "sample rate."),
@@ -1294,18 +1305,21 @@ class Unlike(Check):
                  if any(figure in values for values in own)]
         # Level gives each file a spectrum, or None for one that is too short
         there += ["spectrum"] if any("spectrum" in values for values in own) else []
+        # nan is not compared, and blank would be not measured
+        none = Outcome(values={f"{name}_off": math.nan for name in there}, done=False)
+        out: Dict[Optional[int], Outcome] = {c.take.index: none for c in files}
+        # those without a sound would take the median with them
+        own = [values for values, c in zip(own, files) if not c.soundless]
+        files = [c for c in files if not c.soundless]
         if len(files) < outliers.FEWEST_FILES:
             few = self.found("few-files", outliers.FEWEST_FILES, len(files))
-            # nan is not compared, and blank would be not measured
-            none = {f"{name}_off": math.nan for name in there}
-            return {None: Outcome((few,)),
-                    **{c.take.index: Outcome(values=none, done=False) for c in files}}
+            return {**out, None: Outcome((few,))}
         against = outliers.compare(
             *([values.get(figure) for values in own] for figure, *_ in self.FIGURES.values()),
             [values.get("spectrum") for values in own], [c.take.info.sr for c in files])
-        out: Dict[Optional[int], Outcome] = {None: Outcome((
+        out[None] = Outcome((
             *(self._of_all(name, against[name]) for name in there),
-            *([] if "loudness" in there else [self.found("no-figures")])))}
+            *([] if "loudness" in there else [self.found("no-figures")])))
         told = {name: {*against[name].told} for name in there}
         for i, c in enumerate(files):
             found = [f for name in there for f in self._of_one(

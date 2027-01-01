@@ -2477,8 +2477,8 @@ MESSAGES = {
         '訊噪比沒有比：這支檔沒有這個數字。',
     'Spectrum not compared':
         '頻譜沒有比',
-    'The spectrum was not compared: this file has none, as when it is silent or very short.':
-        '頻譜沒有比：這支檔量不到，例如沒有聲音或太短。',
+    'The spectrum was not compared: this file has none, as when it is very short.':
+        '頻譜沒有比：這支檔量不到，例如太短。',
     'Spectrum not compared, at a lower rate':
         '頻譜沒有比，取樣率比較低',
     'The spectrum was not compared: most of the files have a higher sample rate.':

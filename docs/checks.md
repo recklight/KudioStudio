@@ -369,7 +369,8 @@ SNR and the shape of the spectrum of every file are held against the median of a
 the files of the run, whichever folder they are in. The figures are those of two
 other checks, so tick them as well: **Level and quality** has the loudness and the
 spectrum, and **Background noise** has the noise and the SNR. Without one of the
-two its figures are not compared.
+two its figures are not compared. With several channels they are of the average, or
+of the loudest channel when hardly anything is left in the average.
 
 | Finding | Limit | Result |
 |---|---|---|
@@ -392,6 +393,7 @@ looked at in your project, choose so on the right, as for any other finding.
 
 It takes at least 10 files whose sound can be read, and at least 8 that have the
 figure. With fewer the top of the results says that nothing was compared and why.
+Files without any sound do not count: [the file itself](#the-file-itself) says that.
 A file that is too short for one of the figures, has no pause or no clear voice to
 measure the noise and the SNR by, or has a lower sample rate than most, has a note
 that says so.
@@ -405,7 +407,8 @@ moves with them.
 
 **What can be fine.** A file that was meant to be different. Two kinds of
 recording in one run are held against each other as well, so check each kind on
-its own. Of 1,040 clean sentences, taken as 26 folders of one talker each, 8 were
+its own. A file with one channel upside down and not as loud as the other is listed
+as quieter than it sounds, since most of it is gone from the average. Of 1,040 clean sentences, taken as 26 folders of one talker each, 8 were
 listed with all four figures compared. Five of them are of one talker, and by the
 figures have more noise than the other sentences of that talker.
 

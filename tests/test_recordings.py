@@ -2531,21 +2531,72 @@ def test_what_is_far_from_the_other_files_is_a_note(tmp_path):
 
 
 def test_what_is_not_compared_says_so(tmp_path):
-    """Too short for either figure, without a sound, at a lower rate; and one that will not open
-    is not among the files."""
+    """Too short for either figure, or at a lower rate. Without a sound is the file itself, and
+    like one that will not open it is not among those that are compared."""
     y = noise(1, seed=90)
     paths = alike(tmp_path, short=y[:2000], still=0 * y, slow=(y[:4500], "PCM_16", 4000))
     (tmp_path / "words.wav").write_text("not a recording")
     said, about, done = against([*paths, str(tmp_path / "words.wav")], Level())
-    assert about[0].startswith("Loudness: the median of 14 files is")
+    assert about[0].startswith("Loudness: the median of 13 files is")
     assert about[1].startswith("Spectrum: 12 files compared")
     short, values = said["short"]
     assert kinds(short) == [("no-loudness", None), ("no-spectrum", None)]
     assert math.isnan(values["loudness_off"]) and "spectrum_off_hz" not in values
     assert values["unlike"] == "" and not done.files[12].outcomes["unlike"].done
-    assert kinds(said["still"][0]) == [("faint", None), ("no-spectrum", None)]
+    assert str(said["still"]) == "((), {'loudness_off': nan, 'spectrum_off': nan})"
+    assert not done.files[13].outcomes["unlike"].done
     assert kinds(said["slow"][0]) == [("other-rate", None)]
     assert kinds(said["words"][0]) == [("skipped", None)]
+
+
+def test_files_without_a_sound_do_not_move_the_median(tmp_path):
+    """Zeros, or a microphone that holds one value: more of them than of the others."""
+    still = {f"z{i}": 0 * noise(1) + 0.1 * (i == 3) for i in range(15)}
+    paths = alike(tmp_path, loud=4 * noise(1, seed=90), **still)
+    said, about, done = against(paths, Level())
+    alone, heard, _ = against(paths[:13], Level())
+    assert about == heard and len(about) == 2 and about[0].endswith("Unlike the others: 1.")
+    assert {name: repr(said[name]) for name in alone} == {k: repr(v) for k, v in alone.items()}
+    assert [kinds(said[name][0]) for name in ("loud", *still)] == [[("louder", None)]] + [[]] * 15
+    assert {c.verdict() for c in done.files[13:]} == {UNUSABLE}
+    # nor do they make up for files that are not there
+    said, about, _ = against([*paths[:5], *paths[13:]], Level())
+    assert about == ["Nothing was compared: that takes at least 10 files whose sound can be read, "
+                     "and there are 5 here."]
+    assert {str(values) for _, values in said.values()} == {
+        "{'loudness_off': nan, 'spectrum_off': nan}"}
+    said, about, _ = against(paths[13:], Level())
+    assert about[0].endswith("and there are 0 here.") and math.isnan(said["z3"][1]["loudness_off"])
+
+
+@pytest.mark.parametrize("seconds", [60, 1], ids=["whole", "in parts"])
+def test_channels_that_cancel_are_as_loud_as_the_loudest(tmp_path, monkeypatch, seconds):
+    """In the average of the two there is next to nothing, and that would be a quiet file of
+    another sound. One that is only partly cancelled, or not to the end, goes by what is
+    left."""
+    in_parts(monkeypatch, seconds)
+    y = noise(4, seed=90)
+    hiss = np.random.default_rng(1).standard_normal((2, len(y))) / 1e4
+    # each of the two with a noise of its own while nobody speaks, and that is most of it
+    pauses = y * (np.arange(len(y)) >= 2.6 * SR)
+    end = 0.4 * y * (np.arange(len(y)) >= 3 * SR)
+    others = {"opposed": np.stack([y, -y], 1), "nearly": np.stack([0.9 * y, hiss[0], -y], 1),
+              "pauses": np.stack([pauses, -pauses], 1) + hiss.T,
+              "partly": np.stack([y, -0.7 * y], 1), "end": np.stack([y, 2 * end - y], 1)}
+    paths = [write(tmp_path / f"{i:02}.wav", noise(1, seed=i)) for i in range(12)] + [
+        write(tmp_path / f"{name}.wav", x) for name, x in others.items()]
+    said, about, done = against(paths, Level())
+    lufs = {Path(c.take.path).stem: c.outcomes["level"].values["lufs"] for c in done.files}
+    for name, heard in (("opposed", y), ("nearly", y), ("pauses", pauses), ("partly", 0.15 * y),
+                        ("end", end)):
+        assert lufs[name] == pytest.approx(kudio.loudness(heard, SR), abs=0.02), name
+        assert said[name][1]["spectrum_off"] < 3, name
+    assert [kinds(said[name][0]) for name in others] == [[], [], []] + 2 * [[("quieter", None)]]
+    assert about[0].startswith("Loudness: the median of 17 files")
+    # the folder spectra have it too
+    power = done.files[12].outcomes["level"].values["spectrum"]
+    assert 10 * np.log10(power.mean() / survey.take_spectrum(y, SR).mean()) == pytest.approx(
+        0, abs=0.2)
 
 
 @pytest.mark.parametrize("n, made, about", [

@@ -583,6 +583,11 @@ class Checked:
         return sorted(self.findings,
                       key=lambda f: (-ORDER.index(f.counts(chosen)), f.start or 0.0))
 
+    @property
+    def soundless(self) -> Optional[Finding]:
+        """What is said of the file itself when there is no sound in it, in any channel."""
+        return next((f for f in self.problems if f.kind in ("silent", "stuck")), None)
+
     def verdict(self, chosen: Optional[Mapping[str, str]] = None) -> str:
         """The worst of the findings by `Finding.counts`, or NOT_CHECKED when no check was
         done. In the middle of a run it is by what has been found so far."""

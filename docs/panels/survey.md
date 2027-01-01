@@ -158,9 +158,10 @@ With more than one channel, a line begins with the channel it is about. One
 without a channel is about the whole file, about several of its channels, or
 about something that is only measured in the loudest one. Where the channels
 cancel each other out, what is otherwise measured in their average is measured
-in the loudest one, and the line names that. The box beside the name of the
-file chooses which of them you see and hear. When a finding is about two files,
-**Hear the other file** plays the same passage there.
+in the loudest one, and the line names that, but for the lines of **Unlike the
+other files**. The box beside the name of the file chooses which of them you see
+and hear. When a finding is about two files, **Hear the other file** plays the same
+passage there.
 
 **Edit this file** opens the recording on the **Edit one file** page at that
 place, with the stretch selected when it is one. A line at the top there says
@@ -195,8 +196,8 @@ without a figure there stay at the end both ways.
 | File | the name from the chosen folder on, with a mark for the result |
 | Rate, Seconds | the sample rate and the length |
 | Peak | the loudest sample of the average of the channels, in dBFS |
-| Loudness | of the average of the channels, in LUFS; `< -70` is too quiet to measure, and `—` is a file shorter than 0.4 s |
-| Spectrum diff | how far the shape of the spectrum is from the median of all the files, in dB. `—` was not compared: the file is too short, has no sound or has a lower sample rate than most, or too few files have a spectrum |
+| Loudness | in LUFS, of the average of the channels, or of the loudest channel when hardly anything is left in the average; `< -70` is too quiet to measure, and `—` is a file shorter than 0.4 s |
+| Spectrum diff | how far the shape of the spectrum is from the median of all the files, in dB, of the same channel as **Loudness**. `—` was not compared: the file is too short, has no sound or has a lower sample rate than most, or too few files have a spectrum |
 | Clipped | samples in flat runs at full scale, in all channels together |
 | Full scale | every sample at full scale, one by one, in the average of the channels; with only one channel clipped it can be 0, and **Clipped** has it |
 | Flat tops | tops cut off flat under full scale, as in a recording that was clipped and then turned down, in all channels in which it can be told. `—` where one channel cannot be told and no other has any, and for a file that is **Clipped** in each of them |
@@ -235,8 +236,9 @@ file, as in the list.
 them over each other: two classes of recording, two places, a machine on and
 off. Each file's spectrum is a Welch average of 4096-sample Hann windows
 overlapping by half, in power per hertz, so folders at different rates sit
-at the same height for the same sound. Files shorter than 4096 samples are
-left out. It needs **Level and quality**.
+at the same height for the same sound. It is of the average of the channels, or of
+the loudest one when hardly anything is left in the average. Files shorter than
+4096 samples are left out. It needs **Level and quality**.
 
 - **average**: **mean power** lets the loud files weigh most, as they would
   in a model trained on the folder; **median of the takes** is the typical
@@ -313,8 +315,9 @@ says so as well.
 | **SHA256 list, to see later whether a file has changed** | `survey.sha256` | one sum per file, for [Changed since the list](../checks.md#changed-since-the-list) later, or for `sha256sum -c` |
 
 The figures in `survey.csv` are of the average of the channels, and so is
-`clipped`, unlike the column in the table. The lines, the comb and the voice are
-those of the loudest channel when hardly anything is left in the average.
+`clipped`, unlike the column in the table. The loudness, the noise, the SNR, the
+lines, the comb and the voice are those of the loudest channel when hardly anything
+is left in the average.
 
 Of a file with more than one channel, the figures of each are in the columns whose
 names end in `_by_channel`, from the first channel on with a space between them.

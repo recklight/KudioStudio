@@ -631,6 +631,20 @@ def test_a_figure_that_was_compared_for_none_of_the_files_has_its_reason_on_each
         ("unlike", 0), ("unlike.no-loudness", 1)]
 
 
+def test_a_file_without_a_sound_was_not_compared_for_that_reason(tmp_path):
+    takes = {f"a__{i}": noise(1, 1, i) for i in range(10)}
+    paths = recorded(tmp_path, **takes, b__1=0 * noise(1), b__2=0 * noise(1))
+    for folder, of in (("a", paths), ("b", paths[5:])):         # enough to compare, and not
+        rep = ran(tmp_path, of, Level, Join, Unlike)
+        rep.save(str(tmp_path / folder), ["csv"])
+        *_, first, second = table(tmp_path / folder / "survey.csv")
+        # the first of the two waits for the one after it, and that is as it was
+        assert first["not_run"] == "unlike: No sound at all: every sample is zero."
+        assert second["not_run"].split("; ")[1:] == [first["not_run"]]
+        assert first["loudness_off"] == first["spectrum_off"] == "nan" and not first["unlike"]
+        assert not [f["which"] for f in rep.filters() if "unlike" in f["which"]]
+
+
 def test_a_folder_that_would_not_open_is_on_a_row_of_its_own(tmp_path):
     """It is not one file in the folder that it is in."""
     (path,) = recorded(tmp_path, a__1=noise(1))

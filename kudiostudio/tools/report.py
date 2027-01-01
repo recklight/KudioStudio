@@ -216,6 +216,8 @@ class Report:
                 # and so it is for a figure that none of them was compared by
                 found = own if any(f.kind in NO_ANSWERS for f in own) else [
                     *own, *(f for f in found if f.name in NOTHING_SAID)]
+            elif outcome and check.code == Unlike.code and c.soundless:
+                found = [c.soundless]           # and was left out for that
             out += [f"{check.code}: {say(f.text)}" for f in found]
         return out
 
