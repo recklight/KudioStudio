@@ -388,6 +388,19 @@ are looked up in the same table. A string with no translation is shown in
 English, and where KudioStudio's own table already translates a string, its
 translation is the one used.
 
+## A panel written for 2.5
+
+These are the changes in 2.6 that a panel can notice:
+
+- `session.y`, what `session.selected_audio()` gives, a step of Undo and the original
+  can be one array. Writing into it changes all of them, so copy it first.
+- `survey.run` takes as its second argument the codes of the checks that cannot run,
+  in the place of the set to keep, and as its third the folder to save in. It saves
+  the results itself once the run is over, and `saved` in what `survey.describe`
+  gives says what became of the files.
+- `survey.rows` takes a fourth argument, `channels`. With it a file that has more
+  than one has the cells of each under `each`.
+
 ## A panel written for 2.4
 
 These are the changes in 2.5 that a panel can notice:

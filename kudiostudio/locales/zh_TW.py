@@ -3055,6 +3055,18 @@ MESSAGES = {
         '太短、中間沒有停頓，或是停頓全是 0，所以量不到背景，而且安靜的時候也沒有小聲多少。',
     'Noise':
         '底噪',
+    'Voice over the background not measured':
+        '沒有量到講話比背景大多少',
+    'How far the voice is over the background was not measured: {}. All of it together is {} dB over its quiet moments, so it does not count as noisy.':
+        '沒有量到講話比背景大多少：{}。整支檔比它安靜的時候大 {} dB，所以沒有算成噪音偏大。',
+    'the recording is too short':
+        '錄音太短',
+    'there is no pause in it':
+        '中間沒有停頓',
+    'the pauses are all zeros':
+        '停頓全是 0',
+    'no clear voice was made out':
+        '聽不出清楚的講話',
     'Changes part of the way through':
         '中途變化',
     'Where the background gets louder or quieter and stays that way: the gain was turned, another microphone was used, a fan came on. It needs 40 seconds or more. In a meeting about half of the changes of the gain by 6 dB are missed, and so are slow ones, and those that are taken back within two minutes. A change in only one of several channels can be missed too, since it goes by their average. Not every change is a fault.':

@@ -39,6 +39,10 @@ PAUSES_IN_IT = 3.0
 LEAST_SNR, MOST_SNR = 5.0, 20.0
 #: two levels that are less than this many dB apart are the same
 SAME = 1.0
+#: kudio's reasons for giving no SNR, in words
+WHY = {"too short": "the recording is too short", "no pauses": "there is no pause in it",
+       "digital silence": "the pauses are all zeros",
+       "no clear speech": "no clear voice was made out"}
 
 
 class _Feed:
@@ -164,8 +168,20 @@ class Noise(_WholeFile):
                          "Too short, without a pause, or with pauses that are all zeros, so the "
                          "background cannot be measured, and the quiet moments are hardly "
                          "quieter than the rest."),
+        # a note, or a folder of short clean sentences would be one that it cannot tell of
+        "unmeasured": Kind("Voice over the background not measured", NOTE,
+                           "How far the voice is over the background was not measured: {}. All of "
+                           "it together is {} dB over its quiet moments, so it does not count as "
+                           "noisy."),
     }
     columns = ("Noise", "SNR")
+
+    @classmethod
+    def describe(cls) -> Dict[str, Any]:
+        """Why there is no figure makes nothing of a file, so the page has no choice there."""
+        out = super().describe()
+        del out["kinds"]["unmeasured"]
+        return out
 
     @staticmethod
     def _read(blocks: Iterable[kudio.Block]) -> kudio.BackgroundNoise:
@@ -201,10 +217,16 @@ class Noise(_WholeFile):
                          else 10.0 ** (noise.floor_dbfs / 10.0))
                 kept = np.sort(power)[:math.ceil((1.0 - KNOCKS) * len(power))]
                 over = float(kept.mean()) / floor - 1.0
-            if over < 10.0 ** ((under - PAUSES_IN_IT) / 10.0):
-                found = self.found("no-pause", **where) if noise.floor_reason else self.found(
-                    "unclear", f"{noise.floor_dbfs:.0f}", **where)
-                return Outcome((found,), values)
+            over = 10.0 * math.log10(over) if over > 0 else -math.inf
+            least = under - PAUSES_IN_IT
+            if over >= least:
+                found = self.found("unmeasured", WHY.get(noise.snr_reason, noise.snr_reason),
+                                   f"{over:.0f}", value=over, threshold=least, **where)
+            elif noise.floor_reason:
+                found = self.found("no-pause", **where)
+            else:
+                found = self.found("unclear", f"{noise.floor_dbfs:.0f}", **where)
+            return Outcome((found,), values)
         return Outcome((), values)
 
 

@@ -7,7 +7,7 @@ shows the call its controls make.
 
     python -m kudiostudio        # or: kudiostudio
 """
-__version__ = "2.5.0"
+__version__ = "2.6.0"
 __author__ = "RL"
 
 __all__ = ["__version__", "__author__"]

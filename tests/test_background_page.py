@@ -7,14 +7,17 @@ import numpy as np
 import pytest
 
 import kudio
+from kudiostudio import i18n
 from kudiostudio.locales import zh_TW
 from kudiostudio.tools import survey
-from kudiostudio.tools.background import Changes, Noise
+from kudiostudio.tools.background import WHY, Changes, Noise
 from kudiostudio.tools.checks import run_checks
 from kudiostudio.tools.recordings import Level, Unlike
 from kudiostudio.tools.report import Report
 from test_background import SR, noise, talk, write
 from test_survey_page import checked, number, studio  # noqa: F401 - a fixture
+
+PASS_OR_NOISE = ("pass", *(f"noise{kind}" for kind in ("", *(f".{k}" for k in Noise.kinds))))
 
 
 @pytest.fixture
@@ -73,6 +76,29 @@ def test_a_file_that_was_too_short_has_not_changed(folder):
     assert (got["changes"], got["changes.short"]) == (0, 3)
     # of this one it cannot tell, and that stands under its check
     assert (got["noise"], got["noise.noisy"], got["noise.unclear"]) == (2, 1, 1)
+
+
+def test_a_pass_without_a_figure_is_a_note_with_the_reason(tmp_path):
+    """Clean sentences have it by the dozen, so it stands under its own name alone."""
+    y = talk()
+    paths = [write(tmp_path / "1_zeros.wav", y), write(tmp_path / "2_clean.wav",
+                                                       y + noise(len(y), -60))]
+    rep = report(paths, Noise)
+    assert {f["which"]: f["files"] for f in rep.filters() if f["which"] in PASS_OR_NOISE} == {
+        "pass": 2, "noise": 0, "noise.unmeasured": 1}
+    assert [row["name"][-11:] for row in rep.rows("noise.unmeasured")["rows"]] == ["1_zeros.wav"]
+    (tmp_path / "out").mkdir()
+    rep.save(str(tmp_path / "out"), ["csv"])
+    with open(tmp_path / "out" / "survey.csv", newline="", encoding="utf-8-sig") as f:
+        zeros, clean = csv.DictReader(f)
+    assert zeros["verdict"] == clean["verdict"] == "pass" and clean["not_run"] == ""
+    assert zeros["not_run"].startswith("noise: How far the voice is over the background was not "
+                                       "measured: the pauses are all zeros.")
+    # the reason is in the language of the window too
+    said = i18n.translate(rep.rows("all")["rows"][0]["text"], "zh_TW")
+    assert "：停頓全是 0。" in said
+    for why in WHY.values():
+        assert why in zh_TW.MESSAGES
 
 
 def test_the_noise_of_a_file_is_held_against_that_of_the_others(tmp_path):

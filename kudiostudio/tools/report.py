@@ -70,12 +70,15 @@ SKIPPED = "skipped"
 CUT = "stopped"
 #: for one that could not run, whatever the file
 MISSING = "missing"
+#: notes that a check has no answer, by name. A file with one has nothing that the check looks
+#: for, so it does not count as one of those found by it
+ASIDE = ("noise.unmeasured", "changes.short")
 #: what stands in the place of an answer, in any of the checks
 NO_ANSWERS = (SKIPPED, CUT, MISSING, "damaged", "failed")
 #: and by name where it does in one: "speech.short" is all that one has to say of the file, and
 #: "level.short" is not
 NOTHING_SAID = ("speech.short", "join.single", "join.unread", "join.rates", "join.still",
-                "repeats.unread", "noise.unclear", "noise.no-pause", "changes.short",
+                "repeats.unread", "noise.unclear", "noise.no-pause", *ASIDE,
                 "unlike.no-loudness", "unlike.no-floor", "unlike.no-snr", "unlike.no-spectrum",
                 "unlike.other-rate", "unlike.few-loudness", "unlike.few-floor", "unlike.few-snr",
                 "unlike.few-spectrum", "unlike.no-figures")
@@ -278,12 +281,12 @@ class Report:
 
     def _under(self, c: Checked) -> set:
         """The filters that have *c* in them. One that was not compared with the others is
-        not unlike them, and one too short to look for a change has none: each of those has a
-        filter of its own alone."""
+        not unlike them, and one too short to look for a change has none: what only says that
+        there is no answer, `ASIDE`, has a filter of its own alone."""
         verdict = c.verdict(self.verdicts)
         found = [f for f in c.findings if f.kind != SKIPPED]
         return {"all", verdict, *(["found"] if verdict in FOUND else []), *(f.name for f in found),
-                *(f.check for f in found if f.name != "changes.short"
+                *(f.check for f in found if f.name not in ASIDE
                   and (f.check != Unlike.code or f.kind in Unlike.SHOWS))}
 
     def filters(self) -> List[Dict[str, Any]]:

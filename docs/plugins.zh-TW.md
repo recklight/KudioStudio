@@ -345,6 +345,16 @@ export async function mount(root, ctx) {
 順序時，就為它們編號，例如 `{1}` 寫在 `{0}` 前面。頁面上的標籤與狀態列的訊息查的是同一張表。
 沒有翻譯的字串以英文顯示；KudioStudio 自己的翻譯表已經有的字串，則以它的翻譯為準。
 
+## 為 2.5 寫的面板 {#a-panel-written-for-25}
+
+2.6 有幾個面板會碰到的變動：
+
+- `session.y`、`session.selected_audio()` 拿到的、復原的步驟和原始音訊可能是同一個陣列，寫進去會全部
+  一起改到，所以要改就先複製一份。
+- `survey.run` 的第二個參數改成跑不了的檢測項目代號，不再是要留下的那一組；第三個是存檔的資料夾，
+  跑完它自己存。檔案存得怎麼樣，在 `survey.describe` 回傳的 `saved`。
+- `survey.rows` 多第四個參數 `channels`，打開的話，不只一個聲道的檔會在 `each` 附上每個聲道的各格。
+
 ## 為 2.4 寫的面板 {#a-panel-written-for-24}
 
 2.5 有幾個面板會碰到的變動：

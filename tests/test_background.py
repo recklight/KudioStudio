@@ -11,7 +11,7 @@ import pytest
 import soundfile as sf
 
 import kudio
-from kudiostudio.tools import checks
+from kudiostudio.tools import background, checks
 from kudiostudio.tools.background import Changes, Noise
 from kudiostudio.tools.checks import (LOOK, NOT_CHECKED, PASS, UNSURE, UNUSABLE, Check, Outcome,
                                       run_checks)
@@ -137,9 +137,15 @@ def test_what_stands_out_is_not_in_noise_whatever_it_is(tmp_path, monkeypatch, o
     y = noise(n, -40)
     y[:round(0.525 * n)] *= np.sqrt(2 * (10 ** (over / 10) + 1) - 1)
     given(monkeypatch, floor=-40.0, reason="no clear speech")
-    findings, values, verdict = look(write(tmp_path / "a.wav", y), Noise())
-    assert ([f.kind for f in findings], verdict) == ((["unclear"], UNSURE) if told else ([], PASS))
+    (f,), values, verdict = look(write(tmp_path / "a.wav", y), Noise())
+    assert (f.kind, verdict) == (("unclear", UNSURE) if told else ("unmeasured", PASS))
     assert values["noise_reason"] == "no clear speech"
+    if not told:
+        assert f.text == (
+            "How far the voice is over the background was not measured: no clear voice was made "
+            "out. All of it together is 9 dB over its quiet moments, so it does not count as "
+            "noisy.")
+        assert (f.value, f.threshold) == (pytest.approx(over, abs=0.2), 9)
     # the setting goes for this as well, less the 3 dB
     assert look(write(tmp_path / "a.wav", y), Noise({"under": 14}))[2] == UNSURE
 
@@ -166,9 +172,28 @@ def test_without_a_floor_it_goes_by_the_quietest_moments(tmp_path, monkeypatch, 
     y[:SR] *= 10 ** (down / 20)
     y[:SR // 5] *= 0.01
     given(monkeypatch, floor=math.nan, reason="no pauses", floor_reason="no pauses")
-    findings, values, verdict = look(write(tmp_path / "a.wav", y), Noise())
-    assert [f.kind for f in findings] == (["no-pause"] if told else [])
-    assert verdict == (UNSURE if told else PASS) and values["noise_reason"] == "no pauses"
+    (f,), values, verdict = look(write(tmp_path / "a.wav", y), Noise())
+    assert (f.kind, verdict) == (("no-pause", UNSURE) if told else ("unmeasured", PASS))
+    assert ("there is no pause in it" in f.text) is not told
+    assert values["noise_reason"] == "no pauses"
+
+
+@pytest.mark.parametrize("words, pause, noisy, why", [
+    (20, 0.5, None, "the pauses are all zeros"), (1, 0.5, -60, "the recording is too short"),
+    (20, 0.0, -60, "there is no pause in it")])
+def test_a_pass_without_a_figure_says_why_there_is_none(tmp_path, words, pause, noisy, why):
+    y = talk(words, pause)
+    y = y if noisy is None else y + noise(len(y), noisy)
+    (f,), values, verdict = look(write(tmp_path / "a.wav", y), Noise())
+    # all of it was looked at, so with this check alone it is a pass, and not "not checked"
+    assert (f.kind, verdict) == ("unmeasured", PASS) and f": {why}. All of it" in f.text
+    assert math.isnan(values["snr_db"]) and background.WHY[values["noise_reason"]] == why
+
+
+def test_a_reason_that_is_new_to_it_is_given_as_it_is(tmp_path, monkeypatch):
+    given(monkeypatch, floor=-60.0, reason="beyond me")
+    (f,), *_ = look(write(tmp_path / "a.wav", talk(4)), Noise())
+    assert f.kind == "unmeasured" and "measured: beyond me. All" in f.text
 
 
 def test_too_short_is_no_pass_and_silence_is_told_once(tmp_path):
@@ -407,5 +432,6 @@ def test_the_page_can_describe_them():
     for check in (Noise, Changes):
         assert json.loads(json.dumps(check.describe()))["code"] == check.code
         assert all(k.label and k.says for k in check.kinds.values())
-    # that a file was too short is no verdict to choose
+    # that there is no answer is no verdict to choose
     assert set(Changes.kinds) - set(Changes.describe()["kinds"]) == {"short"}
+    assert set(Noise.kinds) - set(Noise.describe()["kinds"]) == {"unmeasured"}

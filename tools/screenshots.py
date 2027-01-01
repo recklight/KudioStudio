@@ -122,12 +122,13 @@ def survey_corpus(root: Path, day: int = 60, night: int = 40) -> Path:
     page of the checks, with *day* takes in the one and *night* in the other.
     "day" has a 40-second gap after its 30th take and a 50 Hz hum switched on
     for its last 20, and it is where things went wrong: a take driven into the
-    rails, one that ends early, one that drops out for a third of a second,
-    one that is no recording at all, and one that begins with the second the
-    take before it ended with. "night" is quieter and has no hum, so the
-    folder spectra part at 50 Hz and its harmonics. Each take has a knock in
-    it, a decaying 800 Hz burst, so that steady noise alone does not give
-    every take a low estimated SNR and a ring on the timeline."""
+    rails, one that was turned down after that, one that ends early, one that
+    drops out for a third of a second, one that is no recording at all, and one
+    that begins with the second the take before it ended with. "night" is
+    quieter and has no hum, so the folder spectra part at 50 Hz and its
+    harmonics. Each take has a knock in it, a decaying 800 Hz burst, so that
+    steady noise alone does not give every take a low estimated SNR and a ring
+    on the timeline."""
     t = np.arange(2 * SR) / SR
     hum = sum(0.02 / k * np.sin(2 * np.pi * 50 * k * t) for k in range(1, 9))
     for folder, level, count in (("day", 0.02, day), ("night", 0.006, night)):
@@ -143,8 +144,8 @@ def survey_corpus(root: Path, day: int = 60, night: int = 40) -> Path:
             if folder == "day":
                 if i >= count - 20:
                     y = y + hum
-                if i == 12:
-                    y = np.clip(8 * y, -1, 1)
+                if i in (8, 12):
+                    y = np.clip(8 * y, -1, 1) / (2 if i == 8 else 1)
                 if i == 25:
                     y[int(0.9 * SR):int(1.25 * SR)] = 0
                 if i == 50:
@@ -309,6 +310,17 @@ class Page:
                         deviceScaleFactor=1, mobile=False)
         # the page hears of it with the next frame, and would close a menu opened before that
         self.js("new Promise((done) => requestAnimationFrame(() => done()))")
+
+    def fit(self, element: str, side: str) -> None:
+        """Make the window larger, its "Width" or its "Height", until nothing in *element*
+        has to be scrolled to."""
+        for _ in range(20):
+            width, height, more = self.js(f"((e) => [innerWidth, innerHeight, e.scroll{side}"
+                                          f" - e.client{side}])({element})")
+            if more <= 0:
+                return
+            self.size(width + more * (side == "Width"), height + more * (side == "Height"))
+        raise SystemExit(f"{element} does not fit into any window")
 
     def js(self, expression: str):
         result = self.tools.call("Runtime.evaluate", expression=expression,
@@ -651,7 +663,8 @@ def shoot_checks(page: Page, studio: Studio, server: LocalServer, scratch: Path)
     page.wait(go, what="the page of the checks")
     choose(survey_corpus(scratch / "rec"))
     page.click("document.querySelector('[data-check=level]')")      # its settings, at the side
-    page.size(WINDOW_SIZE[0], 1030)         # down to the last of them, and what is saved
+    for column in ("main", "side"):         # down to the last of them, and what is saved
+        page.fit(f"document.getElementById('start-{column}')", "Height")
     page.settle()
     page.save("check_setup")
     page.size(*WINDOW_SIZE)
@@ -678,11 +691,13 @@ def shoot_checks(page: Page, studio: Studio, server: LocalServer, scratch: Path)
         page.click(f"document.getElementById('found-{name}')")
         page.wait("document.querySelector('#found-view button, #found-view svg')",
                   what=f"the {name}")
-        # every column of the table; the others are drawn as wide as there is room
-        page.size(1760 if name == "table" else WINDOW_SIZE[0], WINDOW_SIZE[1])
+        page.size(*WINDOW_SIZE)
         if name == "table":
             # the clipped ones first, by the page's own click on the heading
             page.click(f"document.querySelectorAll('.figure-head button')[{clipped}]")
+            page.settle(1.0)
+            # every column; the others are drawn as wide as there is room
+            page.fit("document.querySelector('.figure-box')", "Width")
         page.settle(1.0)
         page.save(f"survey_{name}", element="document.getElementById('found-view')")
 

@@ -130,14 +130,15 @@ voice is over that.
 | **Noisy, mostly low** | the same, and at least half of the noise is under 300 Hz, as in a car or beside a road | Worth a look |
 | **Cannot tell how noisy** | there is no clear voice, and the whole recording is less than 9 dB over its background, which is 3 dB less than the limit you set | Cannot tell |
 | **No pause to measure the noise in** | it is too short, has no pause, or has pauses that are all zeros, and the whole recording is less than 9 dB over its quietest tenth | Cannot tell |
+| **Voice over the background not measured** | there is no figure for the voice either, but the whole recording is 9 dB or more over its background, or over its quietest tenth where that is not known. The line says why there is none: the recording is too short, has no pause, has pauses that are all zeros, or has no clear voice | Note |
 
-The last two are what very loud noise comes to. Where it is as loud as the voice,
-the voice cannot be made out, and there is no figure to give. So look at them as
-well as at the noisy ones. In both the loudest twentieth of the recording does not
-count, or a single knock would pass for a voice. I mixed noise into clean
-sentences, and this is what became of them:
+The two that cannot tell are what very loud noise comes to. Where it is as loud as
+the voice, the voice cannot be made out, and there is no figure to give. So look at
+them as well as at the noisy ones. In the last three the loudest twentieth of the
+recording does not count, or a single knock would pass for a voice. I mixed noise
+into clean sentences, and this is what became of them:
 
-| The voice over the noise | Noisy | Cannot tell | Not listed |
+| The voice over the noise | Noisy | Cannot tell | Passed, with the note or without |
 |---|---|---|---|
 | no noise added | 0.3% | 0.2% | 99.5% |
 | 15 dB | 0.6% | 1.4% | 98% |
@@ -160,6 +161,9 @@ The figure is one to go by from 5 to 20 dB. Outside of that the table has
   four talkers that I had not used for the limits, 57% had a figure. 94% of those were
   within 5 dB of the noise I had mixed in, and all the others read too high: one of 2.3
   seconds, with the voice 8 dB over the noise, was read as 27, and that passes.
+- A noisy file among those that pass with the note that the voice was not measured.
+  Of 100 clean sentences from those four talkers 35 had that note, and so had 9 of 100
+  with noise 5 dB under the voice.
 - People who talk in the background. They count as the voice.
 - One noisy microphone among several. The average of the channels is looked at,
   or the loudest one when hardly anything is left in the average.
