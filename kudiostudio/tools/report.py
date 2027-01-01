@@ -53,8 +53,9 @@ MORE = "{} more like it, not listed one by one."
 #: measured
 FIGURES = {"Peak": "peak_dbfs", "Clipped": "clipped", "Full scale": "full_scale",
            "Flat tops": "flat_tops", "Grid bits": "grid_bits", "Band limit": "band_limited",
-           "Lines": "lines", "Comb": "comb_hz", "Voice": "voice", "Join": "seam_ratio",
-           "Loudness": "lufs", "Spectrum diff": "spectrum_off"}
+           "Noise": "noise_dbfs", "SNR": "snr_db", "Lines": "lines", "Comb": "comb_hz",
+           "Voice": "voice", "Join": "seam_ratio", "Loudness": "lufs",
+           "Spectrum diff": "spectrum_off"}
 #: the same for the filters that `survey_folders.csv` counts; any of them will do
 COUNTED = {"any finding": ("problems", "join_ratio"), "clipped": ("clipped",),
            "band-limited": ("band_limited",), "coarse grid": ("grid_bits",),
@@ -74,9 +75,10 @@ NO_ANSWERS = (SKIPPED, CUT, MISSING, "damaged", "failed")
 #: and by name where it does in one: "speech.short" is all that one has to say of the file, and
 #: "level.short" is not
 NOTHING_SAID = ("speech.short", "join.single", "join.unread", "join.rates", "join.still",
-                "repeats.unread", "unlike.no-loudness", "unlike.no-floor", "unlike.no-snr",
-                "unlike.no-spectrum", "unlike.other-rate", "unlike.few-loudness",
-                "unlike.few-floor", "unlike.few-snr", "unlike.few-spectrum", "unlike.no-figures")
+                "repeats.unread", "noise.unclear", "noise.no-pause", "changes.short",
+                "unlike.no-loudness", "unlike.no-floor", "unlike.no-snr", "unlike.no-spectrum",
+                "unlike.other-rate", "unlike.few-loudness", "unlike.few-floor", "unlike.few-snr",
+                "unlike.few-spectrum", "unlike.no-figures")
 #: the files of each thing that can be saved
 FILES = {"csv": ("survey.csv", "survey_folders.csv"), "findings": ("survey_findings.csv",),
          "sha256": ("survey.sha256",)}
@@ -86,7 +88,10 @@ ADDED = ("seam_ratio", "verdict", "clipped_by_channel", "not_run", "channels",
          "grid_bits_by_channel", "band_edge_hz_by_channel", "flat_tops", "first_flat_top",
          "flat_tops_by_channel", "same_channels", "same_gain_db", "same_delay", "same_inverted",
          "lufs", "unlike", "loudness_off", "floor_off", "snr_off", "spectrum_off",
-         "spectrum_off_hz", "spectrum_off_db")
+         "spectrum_off_hz", "spectrum_off_db",
+         "noise_dbfs", "snr_db", "noise_low_dbfs", "noise_mid_dbfs", "noise_high_dbfs",
+         "noise_reason", "changes", "change_at", "noise_before", "noise_after", "voice_before",
+         "voice_after")
 #: how many are named of the files that have changed since they were checked, or are gone
 NAMED = 3
 LISTED = ("file", "verdict", "check", "kind", "channel", "start", "end", "value", "unit",
@@ -271,11 +276,13 @@ class Report:
 
     def _under(self, c: Checked) -> set:
         """The filters that have *c* in them. One that was not compared with the others is
-        not unlike them, so that has a filter of its own alone."""
+        not unlike them, and one too short to look for a change has none: each of those has a
+        filter of its own alone."""
         verdict = c.verdict(self.verdicts)
         found = [f for f in c.findings if f.kind != SKIPPED]
         return {"all", verdict, *(["found"] if verdict in FOUND else []), *(f.name for f in found),
-                *(f.check for f in found if f.check != Unlike.code or f.kind in Unlike.SHOWS)}
+                *(f.check for f in found if f.name != "changes.short"
+                  and (f.check != Unlike.code or f.kind in Unlike.SHOWS))}
 
     def filters(self) -> List[Dict[str, Any]]:
         """What the list can be narrowed to in this run, with how many files it has then."""

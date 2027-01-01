@@ -45,10 +45,14 @@ there.
 
 Four of them are ticked at first: **Level and quality**, **Dropouts and silent
 channels**, **Steady tones and hum** and **Repeated passages**. Of the others,
-**Possible speech** is slow, **Recording format** needs the format filled in,
-**Changed since the list** needs a SHA256 list, **Do neighbouring files join** is
-only for one recording that was cut into many files, and **Unlike the other
-files** is for a folder whose files should sound alike.
+**Possible speech** is slow, and so are the two that go by the background: with both
+of them ticked as well, 200 sentences at 48 kHz took half as long again on my
+computer, and four recordings of a meeting, 17 minutes each, 1.7 times as long.
+**Recording format** needs the format filled in, **Changed since the list** needs a
+SHA256 list, **Do neighbouring files join** is only for one recording that was cut
+into many files, **Background noise** is for recordings of talk, **Changes part of
+the way through** takes files of 40 seconds or more, and **Unlike the other files**
+is for a folder whose files should sound alike.
 
 Click a check, and the right side has what it finds and what gets past it, its
 settings, and what each of its findings makes of a file. Only the box in front
@@ -123,7 +127,8 @@ The mark on the short line at the right of each is where in the file the place
 is. A small window has no room for that.
 
 Click a line. The picture on the right shows that place, shaded and with its
-time, and it plays from a second before it to 15 seconds after it. A click on
+time, and it plays from a second before it to 15 seconds after it; a change part of
+the way through plays from three seconds before. A click on
 the same line stops it, and one more plays that place again; Space goes on from
 where it stopped. Of a stretch longer than 30 seconds only the first 45 are
 played. A finding about the whole file plays from the beginning, for a minute at
@@ -197,6 +202,8 @@ without a figure there stay at the end both ways.
 | Flat tops | tops cut off flat under full scale, as in a recording that was clipped and then turned down, in all channels in which it can be told. `—` where one channel cannot be told and no other has any, and for a file that is **Clipped** in each of them |
 | Grid bits | the spacing between sample values, as bits, in the average of the channels as well: an untouched 16-bit file has 16 with one channel and 17 with two that differ, and fewer when gain was raised after quantisation; [Metrics](metrics.md#inspect-this-audio) has the details |
 | Band limit | where the content stops, in the average of the channels, and the rate the file was likely upsampled from; `none` when it reaches the top |
+| Noise | what is left in the pauses, in dBFS, in the average of the channels, or in the loudest channel when hardly anything is left in the average; `—` where there is no pause to measure it in |
+| SNR | how far the voice is over that, in dB; `< 5` and `> 20` where the figure is only a rough one, and `—` where no clear voice was made out |
 | Lines, Comb | how many narrowband lines stand 20 dB over their surroundings, and the fundamental of the comb whose lines stand highest; in the average of the channels, or in the loudest channel when hardly anything is left in the average |
 | Voice | the share of the file called speech, and the same share on its scrambled copy; of the same channel as **Lines** |
 | Join | how the step into this file compares with what the sound on either side would give, in the average of the channels; `repeat` when it opens with samples the one before ended on |
@@ -337,6 +344,19 @@ shape of the spectrum is from it. `spectrum_off_hz` is where that differs most, 
 -70 LUFS, and the file is further off than that. A file that is not compared by one
 of them has `nan` there and the reason in `not_run`, and what was not measured at
 all is blank.
+
+`noise_dbfs` and `snr_db` are the columns **Noise** and **SNR** of the table, the
+SNR as a number also where the table has `< 5` or `> 20`. `noise_low_dbfs`,
+`noise_mid_dbfs` and `noise_high_dbfs` are what of the noise is under 300 Hz, from
+there to 4,000 Hz, and over that, which is `nan` at a sample rate of 8 kHz or less.
+Where there is no SNR, `noise_reason` says why: `too short`, `no pauses`,
+`digital silence` in the pauses, or `no clear speech`.
+
+`changes` counts the changes part of the way through, and is blank for a file that
+was too short. `change_at` is when, `noise_before` and `noise_after` are the level of
+the background on either side, and `voice_before` and `voice_after` that of the
+voice. With more than one change each of them has as many figures, with a space
+between them, and `nan` is one that could not be measured.
 
 Times are in seconds from the start of the file, and channels count from 1. The
 sentences are in the language of the window; the names of the checks and the

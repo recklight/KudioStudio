@@ -30,18 +30,20 @@ kudiostudio
 
 1. 把資料夾拖進視窗。子資料夾也會讀。
 2. 按「開始檢查」。檢測預設勾四項，其他的在同一張清單裡，點一項就看得到它的設定。
-3. 點清單裡的一列就會播，按 ++arrow-down++ 換下一列。每一處都從前 1 秒播到後 15 秒，要早一點停就按空白鍵。
+3. 點清單裡的一列就會播，按 ++arrow-down++ 換下一列。每一處都從前 1 秒（「中途變化」是前 3 秒）播到後 15 秒，要早一點停就按空白鍵。
 
 | 檢測 | 抓什麼 | 預設勾選 |
 |---|---|---|
 | [音量和音質](checks.md#level-and-quality) | 削波、音量小太多、少了高頻、位元數不夠、大半是靜音 | ✓ |
+| [背景噪音](checks.md#background-noise) | 講話沒有比噪音大多少的錄音，並寫出大幾 dB |  |
 | [斷掉、沒聲音的聲道](checks.md#dropouts-and-silent-channels) | 中間變成 0 的空洞、卡住不動的數值、沒有訊號的聲道、還沒錄完就沒聲音 | ✓ |
+| [中途變化](checks.md#changes-part-of-the-way-through) | 背景從哪裡開始變大或變小，而且之後都那樣，例如調了增益 |  |
 | [錄音格式](checks.md#recording-format) | 聲道數、取樣率、樣本格式或長度和你填的不一樣的檔 |  |
 | [固定頻率的雜音](checks.md#steady-tones-and-hum) | 電源的嗡嗡聲、嘯叫、哨音，並寫出頻率 | ✓ |
 | [可能有人講話](checks.md#possible-speech) | 哪幾段可能有人在講話，讓你去聽 |  |
 | [前後檔接不接得起來](checks.md#do-neighbouring-files-join) | 一支長錄音切成好幾個檔，前一支的結尾和後一支的開頭接不上 |  |
 | [重複的片段](checks.md#repeated-passages) | 整支一樣的檔，和出現兩次的片段 | ✓ |
-| [和整批不一樣](checks.md#unlike-the-other-files) | 比整批大聲或小聲很多的檔，和頻譜不一樣的檔 |  |
+| [和整批不一樣](checks.md#unlike-the-other-files) | 比整批大聲、小聲或吵很多的檔，和頻譜不一樣的檔 |  |
 | [檔案有沒有變過](checks.md#changed-since-the-list) | 和當初做的 SHA256 清單對不起來的檔 |  |
 
 「可能有人講話」只是告訴你該去聽哪裡。門檻是用語音定的（VoiceBank-DEMAND 測試集，乾淨和有雜音的各 824 句），加上我用程式做出來的毛病，沒有用真的錄音機錄壞的檔試過。每一項抓不到什麼、哪些情況沒問題也會列出來，寫在[各項檢測](checks.md)。

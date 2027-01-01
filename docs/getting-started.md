@@ -115,7 +115,8 @@ open, the checks of your last run and how they were set, and everything in
    you. While it runs, the page shows how far it is and how many files something
    was found in so far.
 3. Click the first line of the list. The picture on the right shows the place,
-   and it plays from a second before it to 15 seconds after it.
+   and it plays from a second before it to 15 seconds after it, and from three
+   seconds before a change part of the way through.
    ++arrow-down++ goes to the next line and plays that, and ++space++ stops.
 4. The numbers at the top say how many files have each result. If some were not
    checked, click that number and read why.

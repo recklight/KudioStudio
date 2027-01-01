@@ -357,7 +357,10 @@ def test_the_old_columns_are_what_they_were(tmp_path):
         "grid_bits_by_channel", "band_edge_hz_by_channel", "flat_tops", "first_flat_top",
         "flat_tops_by_channel", "same_channels", "same_gain_db", "same_delay", "same_inverted",
         "lufs", "unlike", "loudness_off", "floor_off", "snr_off", "spectrum_off",
-        "spectrum_off_hz", "spectrum_off_db"]
+        "spectrum_off_hz", "spectrum_off_db",
+        "noise_dbfs", "snr_db", "noise_low_dbfs", "noise_mid_dbfs", "noise_high_dbfs",
+        "noise_reason", "changes", "change_at", "noise_before", "noise_after", "voice_before",
+        "voice_after"]
     for was, row in zip(old, new):
         # the first of a folder is joined to nothing: 2.4 said nan and False of it
         skip = {"join_ratio", "repeats"} if row["join_ratio"] == "" else set()

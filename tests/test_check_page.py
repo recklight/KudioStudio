@@ -2502,6 +2502,18 @@ def test_a_click_plays_the_place_a_second_before_it(page, studio, rec, called):
     assert page.run("""return plots["excerpt-spec"].selection;""") == [5, 6]
 
 
+def test_a_change_plays_from_three_seconds_before_it(page, studio, tmp_path):
+    """One has to hear how it was before, and the page says where it begins."""
+    page.run(TICK, title="Changes part of the way through")
+    write(tmp_path / "day" / "fan.wav", np.concatenate((noise(30, 1, 1) // 4, noise(30, 1, 2))))
+    check(page, studio, tmp_path / "day")
+    page.run(LOOK, text="From 0:30 on, the background is 12 dB louder.", name="fan.wav")
+    assert page.run("""
+        await until(() => !sounds[0].paused);
+        return [$("check-time").textContent, $("check-span").textContent];""") == [
+        "0:27.0", "From 3 s before it"]
+
+
 def test_only_the_last_click_plays(page, studio, rec, called, monkeypatch):
     """A long MP3 takes its time. What was clicked before the last, or before the page was
     left, does not begin to play once it is read."""

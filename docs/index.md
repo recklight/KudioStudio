@@ -39,18 +39,21 @@ working on one file.
    in the same list, and a click on one shows its settings.
 3. Click a line of the list, and press ++arrow-down++ for the next. Each one
    plays from a second before the place to 15 seconds after it, or until you
-   press ++space++.
+   press ++space++. A change part of the way through plays from three seconds
+   before.
 
 | Check | What it finds | Ticked at first |
 |---|---|---|
 | [Level and quality](checks.md#level-and-quality) | clipping, a level that is far too low, a high band that is missing, too few bits, mostly silence | yes |
+| [Background noise](checks.md#background-noise) | recordings in which the voice is not far over the noise, and by how much it is |  |
 | [Dropouts and silent channels](checks.md#dropouts-and-silent-channels) | gaps of zeros, a value that got stuck, a channel with nothing in it, sound that stops before the end | yes |
+| [Changes part of the way through](checks.md#changes-part-of-the-way-through) | the moment from which the background is louder or quieter and stays that way, as when the gain was turned |  |
 | [Recording format](checks.md#recording-format) | files whose channels, sample rate, sample format or length differ from what you fill in |  |
 | [Steady tones and hum](checks.md#steady-tones-and-hum) | mains hum, a whine or a whistle, with its frequency | yes |
 | [Possible speech](checks.md#possible-speech) | where somebody may be talking, for you to listen to |  |
 | [Do neighbouring files join](checks.md#do-neighbouring-files-join) | a long recording cut into files that do not carry on from one another |  |
 | [Repeated passages](checks.md#repeated-passages) | copies of whole files, and passages that are there twice | yes |
-| [Unlike the other files](checks.md#unlike-the-other-files) | files that are much louder or quieter than the rest of the folder, or have another spectrum |  |
+| [Unlike the other files](checks.md#unlike-the-other-files) | files that are much louder, quieter or noisier than the rest of the folder, or have another spectrum |  |
 | [Changed since the list](checks.md#changed-since-the-list) | files that are not what they were when a SHA256 list was made |  |
 
 **Possible speech** only points at places to listen to. I set the limits on

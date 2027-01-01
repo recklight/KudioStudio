@@ -61,18 +61,20 @@ kudiostudio --lang zh_TW       # the interface in Traditional Chinese
    in the same list, and a click on one shows its settings.
 3. Click a line of the list, and press the down arrow for the next. Each one
    plays from a second before the place to 15 seconds after it, or until you
-   press Space.
+   press Space. A change part of the way through plays from three seconds before.
 
 | Check | What it finds | Ticked at first |
 |---|---|---|
 | [Level and quality](https://recklight.github.io/KudioStudio/checks/#level-and-quality) | clipping, a level that is far too low, a high band that is missing, too few bits, mostly silence | yes |
+| [Background noise](https://recklight.github.io/KudioStudio/checks/#background-noise) | recordings in which the voice is not far over the noise, and by how much it is |  |
 | [Dropouts and silent channels](https://recklight.github.io/KudioStudio/checks/#dropouts-and-silent-channels) | gaps of zeros, a value that got stuck, a channel with nothing in it, sound that stops before the end | yes |
+| [Changes part of the way through](https://recklight.github.io/KudioStudio/checks/#changes-part-of-the-way-through) | the moment from which the background is louder or quieter and stays that way, as when the gain was turned |  |
 | [Recording format](https://recklight.github.io/KudioStudio/checks/#recording-format) | files whose channels, sample rate, sample format or length differ from what you fill in |  |
 | [Steady tones and hum](https://recklight.github.io/KudioStudio/checks/#steady-tones-and-hum) | mains hum, a whine or a whistle, with its frequency | yes |
 | [Possible speech](https://recklight.github.io/KudioStudio/checks/#possible-speech) | where somebody may be talking, for you to listen to |  |
 | [Do neighbouring files join](https://recklight.github.io/KudioStudio/checks/#do-neighbouring-files-join) | a long recording cut into files that do not carry on from one another |  |
 | [Repeated passages](https://recklight.github.io/KudioStudio/checks/#repeated-passages) | copies of whole files, and passages that are there twice | yes |
-| [Unlike the other files](https://recklight.github.io/KudioStudio/checks/#unlike-the-other-files) | files that are much louder or quieter than the rest of the folder, or have another spectrum |  |
+| [Unlike the other files](https://recklight.github.io/KudioStudio/checks/#unlike-the-other-files) | files that are much louder, quieter or noisier than the rest of the folder, or have another spectrum |  |
 | [Changed since the list](https://recklight.github.io/KudioStudio/checks/#changed-since-the-list) | files that are not what they were when a SHA256 list was made |  |
 
 **Possible speech** only points at places to listen to. I set the limits on

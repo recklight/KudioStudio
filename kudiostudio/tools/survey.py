@@ -99,8 +99,8 @@ REPEAT_SAMPLES = 64
 #: those that are held against the other files come early, or a window of the usual width ends
 #: before them
 COLUMNS = ("File", "Rate", "Seconds", "Peak", "Loudness", "Spectrum diff", "Clipped",
-           "Full scale", "Flat tops", "Grid bits", "Band limit", "Lines", "Comb", "Voice", "Join",
-           "Findings")
+           "Full scale", "Flat tops", "Grid bits", "Band limit", "Noise", "SNR", "Lines",
+           "Comb", "Voice", "Join", "Findings")
 
 
 @dataclass
@@ -123,6 +123,9 @@ class SurveyRow:
     band_limited: bool = False
     band_edge_hz: float = float("nan")
     source_rates: Tuple[int, ...] = ()
+    #: what is left in the pauses, and how far the voice is over it, in dB
+    noise_dbfs: float = float("nan")
+    snr_db: float = float("nan")
     lines: int = -1
     strongest_hz: float = float("nan")
     comb_hz: float = float("nan")
@@ -338,6 +341,10 @@ def _sort_value(row: SurveyRow, column: str) -> float:
         return row.grid_bits
     if column == "Band limit":
         return row.band_edge_hz if row.band_limited else math.nan
+    if column == "Noise":
+        return row.noise_dbfs
+    if column == "SNR":
+        return row.snr_db
     if column == "Lines":
         return float(row.lines) if row.lines >= 0 else math.nan
     if column == "Comb":
@@ -392,12 +399,14 @@ def cells(row: SurveyRow, shown_name: str) -> List[str]:
         joined = "—"
     voice = ("—" if math.isnan(row.voice)
              else f"{row.voice * 100:.0f}% / {row.voice_control * 100:.0f}%")
+    # outside of 5 to 20 dB kudio only says that it is loud, or clean
+    snr = ("< 5" if row.snr_db < 5 else "> 20" if row.snr_db > 20 else _number(row.snr_db, "{:.0f}"))
     return [shown_name, str(row.sr), f"{row.seconds:.2f}", _number(row.peak_dbfs),
             "< -70" if row.lufs == -math.inf else _number(row.lufs), _number(row.spectrum_off),
             str(row.clipped), "—" if row.full_scale < 0 else str(row.full_scale),
             _number(row.flat_tops, "{:.0f}"), _number(row.grid_bits), band,
-            "—" if row.lines < 0 else str(row.lines), _number(row.comb_hz, "{:.2f}"), voice,
-            joined, str(len(row.problems))]
+            _number(row.noise_dbfs), snr, "—" if row.lines < 0 else str(row.lines),
+            _number(row.comb_hz, "{:.2f}"), voice, joined, str(len(row.problems))]
 
 
 def folder_summary(rows: Sequence[SurveyRow]) -> List[Dict[str, object]]:

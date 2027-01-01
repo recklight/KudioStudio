@@ -596,6 +596,9 @@ class SurveyPanel(WebPanel):
                          t1=excerpt.end, mark=None if start is None else [start, end],
                          seconds=excerpt.seconds, peak=excerpt.peak)
             reply["from"] = excerpt.play_from
+            if found is not None and found.check == "changes" and start is not None:
+                # the sound before it has to be in the ear for the change to be heard
+                reply["from"] = max(start - 3.0, excerpt.start)
         if self._n == n and self._report is report:     # or a run has begun since
             self._kept = Kept(n, excerpt, sound)
         return reply

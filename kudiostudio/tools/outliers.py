@@ -13,9 +13,9 @@ move, times 1.4826, which makes it the standard deviation where the figures are 
 distributed.
 
 The limits come from 26 talkers of VoiceBank-DEMAND, each taken as a folder of 40 clean
-sentences. Of those 1,040 files 8 were told. One file changed among 40 was told when it
-was 10 dB louder or quieter (98% of the time; at 6 dB 54%), low-passed at 3.4 kHz or
-under (all), or in noise at an SNR of 10 dB (98%; at 15 dB 75%).
+sentences. Of those 1,040 files 8 were told, by the four figures together. One file changed
+among 40 was told when it was 10 dB louder or quieter (98% of the time; at 6 dB 54%),
+low-passed at 3.4 kHz or under (all), or in noise at an SNR of 10 dB (98%; at 15 dB 75%).
 
 What it does not do:
 

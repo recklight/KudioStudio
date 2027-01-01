@@ -2429,8 +2429,8 @@ MESSAGES = {
         '沒得比：同一個資料夾裡，前後沒有檔名只差最後一個數字或時間的檔。',
     'Unlike the other files':
         '和整批不一樣',
-    'For a folder that should sound alike. The loudness and the shape of the spectrum of every file are held against the median of all the files, and so are the noise and the SNR when they are measured. What is far from it is a note. The figures are those of the other checks: Level and quality has the loudness and the spectrum. It takes at least 10 files. It does not hear a room, and misses some when 30% of the files or more are wrong. The limits were set on short English sentences read in a studio, so with other recordings listen before you decide.':
-        '給應該聽起來都差不多的一批檔用。拿每支檔的響度和頻譜形狀，和整批的中位數比，有量底噪和訊噪比的話也一起比，差很多的列成附註。數字來自其他勾選的檢測：響度和頻譜是「音量和音質」量的。至少要 10 支檔。殘響聽不出來，三成以上的檔都不對的時候會漏。門檻是用錄音室裡的英文短句定的，別的錄音要自己聽過再決定。',
+    'For a folder that should sound alike. The loudness and the shape of the spectrum of every file are held against the median of all the files, and so are the noise and the SNR when they are measured. What is far from it is a note. The figures are those of the other checks: Level and quality has the loudness and the spectrum, and Background noise the noise and the SNR. It takes at least 10 files. It does not hear a room, and misses some when 30% of the files or more are wrong. The limits were set on short English sentences read in a studio, so with other recordings listen before you decide.':
+        '給應該聽起來都差不多的一批檔用。拿每支檔的響度和頻譜形狀，和整批的中位數比，有量底噪和訊噪比的話也一起比，差很多的列成附註。數字來自其他勾選的檢測：響度和頻譜是「音量和音質」量的，底噪和訊噪比是「背景噪音」量的。至少要 10 支檔。殘響聽不出來，三成以上的檔都不對的時候會漏。門檻是用錄音室裡的英文短句定的，別的錄音要自己聽過再決定。',
     'Louder than the others':
         '比其他檔大聲',
     '{} dB louder than the median of the files, at {} LUFS.':
@@ -2448,7 +2448,7 @@ MESSAGES = {
     '{} dB more noise than the median of the files, at {} dBFS.':
         '底噪比整批的中位數高 {} dB，是 {} dBFS。',
     'Less noise than the others':
-        '比其他檔安靜',
+        '噪音比其他檔少',
     '{} dB less noise than the median of the files, at {} dBFS.':
         '底噪比整批的中位數低 {} dB，是 {} dBFS。',
     'A lower SNR than the others':
@@ -2991,8 +2991,8 @@ MESSAGES = {
         '聽另一個檔',
     'Back to the first file':
         '回到原本的檔',
-    'From 1 s before it':
-        '從前 1 秒開始播',
+    'From {} s before it':
+        '從前 {} 秒開始播',
     'Only the first 60 s':
         '只播開頭 60 秒',
     '◀ Previous':
@@ -3029,6 +3029,56 @@ MESSAGES = {
         'Audacity 標籤 (*.txt)',
     'Labels (*.txt;*.tsv;*.json)':
         '標記檔 (*.txt;*.tsv;*.json)',
+    'Background noise':
+        '背景噪音',
+    'How far the voice is over what is left in the pauses. It is for recordings of talk: in one of a machine or a steady sound nothing stands out, and it says that it cannot tell. A room that echoes counts as noise, and people who talk in the background count as voice. Noise that gets much louder part of the way through can be missed, and so can noise in only one of several channels, since it goes by their average.':
+        '看講話比停頓時剩下的聲音大多少。這一項是給有人講話的錄音用的：錄機器或持續的聲音，沒有東西比背景突出，會寫看不出來。回音大的房間會算成噪音，旁邊的人講話會算成人聲。錄到一半才變得很大聲的噪音可能漏掉；看的是各聲道的平均，所以好幾個聲道裡只有一個吵也可能漏掉。',
+    'Voice over the background by less than':
+        '講話比背景大不到',
+    'At 12 dB, about half of the recordings with noise 10 dB under the voice are told as noisy, and hardly any with noise 15 dB under it.':
+        '設 12 dB 時，噪音比講話小 10 dB 的錄音，大約一半會寫噪音偏大，小 15 dB 的幾乎不會。',
+    'Noisy':
+        '噪音偏大',
+    'Noisy: the voice is about {} dB over the background, or less.':
+        '噪音偏大：講話只比背景大 {} dB 左右，也可能更少。',
+    'Noisy, mostly low':
+        '噪音偏大，主要是低頻',
+    'Noisy, and most of it is under 300 Hz: the voice is about {} dB over the background, or less.':
+        '噪音偏大，主要在 300 Hz 以下：講話只比背景大 {} dB 左右，也可能更少。',
+    'Cannot tell how noisy':
+        '看不出噪音大不大',
+    'No clear voice over the background, which is at {} dBFS: nobody may be talking, or the noise covers it.':
+        '聽不出清楚的講話，背景在 {} dBFS：可能本來就沒人講話，也可能被噪音蓋過。',
+    'No pause to measure the noise in':
+        '沒有停頓，量不到背景',
+    'Too short, without a pause, or with pauses that are all zeros, so the background cannot be measured, and the quiet moments are hardly quieter than the rest.':
+        '太短、中間沒有停頓，或是停頓全是 0，所以量不到背景，而且安靜的時候也沒有小聲多少。',
+    'Noise':
+        '底噪',
+    'Changes part of the way through':
+        '中途變化',
+    'Where the background gets louder or quieter and stays that way: the gain was turned, another microphone was used, a fan came on. It needs 40 seconds or more. In a meeting about half of the changes of the gain by 6 dB are missed, and so are slow ones, and those that are taken back within two minutes. A change in only one of several channels can be missed too, since it goes by their average. Not every change is a fault.':
+        '找背景從哪裡開始變大或變小，而且之後都維持那樣：調了增益、換了麥克風、冷氣開了。檔案要 40 秒以上。開會的錄音裡，增益調了 6 dB 的大約漏掉一半；慢慢變的，和兩分鐘內又變回來的，也找不到。看的是各聲道的平均，只有其中一個聲道變了可能漏掉。有變化不一定是錄壞了。',
+    'Background gets louder':
+        '背景變大聲',
+    'From {} on, the background is {} dB louder.':
+        '從 {} 起，背景大了 {} dB。',
+    'Background gets quieter':
+        '背景變小聲',
+    'From {} on, the background is {} dB quieter.':
+        '從 {} 起，背景小了 {} dB。',
+    'Voice at another level':
+        '講話音量變了',
+    'From {} on, the voice is at {} dBFS. Before that it is at {} dBFS.':
+        '從 {} 起，講話在 {} dBFS，之前在 {} dBFS。',
+    'Quiet moments at another level':
+        '安靜的時候音量變了',
+    'From {} on, the quiet moments are at another level.':
+        '從 {} 起，安靜的時候音量不一樣了。',
+    'Too short to look for a change':
+        '太短，沒有檢查變化',
+    'Less than 40 s of sound, too short to look for a change.':
+        '有聲音的部分不到 40 秒，太短，沒有檢查中途變化。',
     'SHA256 lists (*.sha256;*.txt)':
         'SHA256 清單 (*.sha256;*.txt)',
 }

@@ -316,7 +316,8 @@ export class Excerpt {
     $("check-time").textContent = clockText(got ? got.from : 0);
     $("check-total").textContent = got ? `/ ${stamp(got.seconds)}` : "";
     const lead = got?.mark ? got.mark[0] - got.from : 0;
-    $("check-span").textContent = !got ? "" : lead > 0.95 ? t("From 1 s before it")
+    $("check-span").textContent = !got ? "" : lead > 0.95
+      ? t(`From ${Math.round(lead)} s before it`)
       : !got.mark && got.t1 < got.seconds - 0.05 ? t("Only the first 60 s") : "";
     const channels = got?.channels ?? 1;
     const box = $("excerpt-channel");

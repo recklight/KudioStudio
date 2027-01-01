@@ -35,6 +35,7 @@ import kudio
 from kudio.core.inspection import Gap
 from kudiostudio.session import file_digest
 from kudiostudio.tools import outliers, survey
+from kudiostudio.tools.background import Changes, Noise
 from kudiostudio.tools.checks import (BETWEEN, HEADER, LATER, LENGTH, LISTED, LOOK, MOST_CHUNKS,
                                       NOTE, SAMPLES, TWO_FILES, UNSURE, UNUSABLE, Check, Finding,
                                       Kind, Outcome, Part, Take, stamp)
@@ -1193,10 +1194,11 @@ class Unlike(Check):
     about = ("For a folder that should sound alike. The loudness and the shape of the spectrum of "
              "every file are held against the median of all the files, and so are the noise and "
              "the SNR when they are measured. What is far from it is a note. The figures are "
-             "those of the other checks: Level and quality has the loudness and the spectrum. It "
-             "takes at least 10 files. It does not hear a room, and misses some when 30% of the "
-             "files or more are wrong. The limits were set on short English sentences read in a "
-             "studio, so with other recordings listen before you decide.")
+             "those of the other checks: Level and quality has the loudness and the spectrum, "
+             "and Background noise the noise and the SNR. It takes at least 10 files. It does "
+             "not hear a room, and misses some when 30% of the files or more are wrong. The "
+             "limits were set on short English sentences read in a studio, so with other "
+             "recordings listen before you decide.")
     group = BETWEEN
     kinds = {
         "louder": Kind("Louder than the others", NOTE,
@@ -1785,7 +1787,8 @@ class Changed(Check):
 
 
 #: in the order the page lists them
-CHECKS = (Level, Dropouts, Format, Tones, Speech, Join, Repeats, Unlike, Changed)
+CHECKS = (Level, Noise, Dropouts, Changes, Format, Tones, Speech, Join, Repeats, Unlike,
+          Changed)
 
 
 def in_order(paths: Iterable[str]) -> List[str]:

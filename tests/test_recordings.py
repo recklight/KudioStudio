@@ -106,7 +106,8 @@ def test_every_column_is_what_the_survey_has(folder, clip_run):
                 assert same(getattr(row, f.name), values[f.name]), (row.name, f.name)
         missing = {f.name for f in dataclasses.fields(row)} - set(values)
         assert missing - {"join_ratio", "repeats"} == {
-            "path", "folder", "sr", "seconds", "modified", "error", "flat_tops", "lufs",
+            "path", "folder", "sr", "seconds", "modified", "error", "flat_tops", "noise_dbfs",
+            "snr_db", "lufs",
             "spectrum_off"}
     # the first of the folder is joined to nothing, and its columns stay blank
     assert "join_ratio" not in new[0][1] and "join_ratio" in new[1][1]

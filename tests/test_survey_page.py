@@ -122,7 +122,8 @@ def slow(monkeypatch, name="read_excerpt"):
 def test_what_the_page_opens_with(studio):
     got = studio.call("survey.describe")
     assert [c["code"] for c in got["checks"]] == [
-        "level", "dropouts", "format", "tones", "speech", "join", "repeats", "unlike", "changed"]
+        "level", "noise", "dropouts", "changes", "format", "tones",
+        "speech", "join", "repeats", "unlike", "changed"]
     assert (got["busy"], got["source"], got["result"], got["n"]) == (False, None, None, 0)
     assert got["setup"] == got["standard"] == checkset.standard() and got["notes"] == []
     assert list(got["outputs"]) == ["csv", "findings", "sha256"]

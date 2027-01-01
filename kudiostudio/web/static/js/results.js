@@ -34,7 +34,7 @@ const MARKS = { ...Object.fromEntries(TALLY.map(([verdict, , icon]) => [verdict,
 const WORDS = ["Band limit", "Join"];
 /** Columns that are of the average of the channels, where Clipped and Flat tops are of each. */
 const AVERAGED = ["Peak", "Loudness", "Spectrum diff", "Full scale", "Grid bits", "Band limit",
-                  "Lines", "Comb", "Voice", "Join"];
+                  "Noise", "SNR", "Lines", "Comb", "Voice", "Join"];
 /** Characters that a name gets in the table before it is cut off. */
 const LONGEST = 40;
 /** The column that is there when a value of the timeline was measured. */
