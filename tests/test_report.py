@@ -20,7 +20,7 @@ from kudiostudio.tools import survey
 from kudiostudio.tools.checks import (Checked, Finding, Outcome, Results, Stopped, Take,
                                       run_checks)
 from kudiostudio.tools.recordings import (Changed, Dropouts, Format, Join, Level, Speech, Tones,
-                                          read_sums)
+                                          Unlike, read_sums)
 from kudiostudio.tools.report import Report
 from plain_survey import run_survey, write_csv
 
@@ -355,7 +355,9 @@ def test_the_old_columns_are_what_they_were(tmp_path):
         *survey.CSV_FIELDS, "seam_ratio", "verdict", "clipped_by_channel", "not_run",
         "channels", "peak_dbfs_by_channel", "rms_dbfs_by_channel", "full_scale_by_channel",
         "grid_bits_by_channel", "band_edge_hz_by_channel", "flat_tops", "first_flat_top",
-        "flat_tops_by_channel", "same_channels", "same_gain_db", "same_delay", "same_inverted"]
+        "flat_tops_by_channel", "same_channels", "same_gain_db", "same_delay", "same_inverted",
+        "lufs", "unlike", "loudness_off", "floor_off", "snr_off", "spectrum_off",
+        "spectrum_off_hz", "spectrum_off_db"]
     for was, row in zip(old, new):
         # the first of a folder is joined to nothing: 2.4 said nan and False of it
         skip = {"join_ratio", "repeats"} if row["join_ratio"] == "" else set()
@@ -563,6 +565,67 @@ def test_a_file_too_short_to_answer_says_so_where_that_is_all_there_is_to_say(tm
     kinds = [[part.split(": ")[0] for part in row["not_run"].split("; ") if part]
              for row in table(tmp_path / "survey.csv")]
     assert kinds == [["speech"], ["join"], ["join"]]
+
+
+def test_what_is_unlike_the_other_files_is_in_the_table_and_the_csv(tmp_path):
+    takes = {f"a__{i}": noise(1, 1, i) for i in range(8)}
+    paths = recorded(tmp_path, **takes, b__1=3.7 * noise(1, 1, 8), b__2=noise(0.45, 1, 9))
+    rep = ran(tmp_path, paths, Level, Unlike)
+    got = rep.rows("all", "Loudness")
+    assert got["columns"][3:6] == ["Peak", "Loudness", "Spectrum diff"]
+    (place, told), = got["rows"][0]["unlike"].items()
+    assert got["rows"][0]["name"] == "b/1.wav" and got["columns"][place] == "Loudness"
+    f = rep.finding(paths[8], told["finding"])
+    assert (f.kind, f.text, told["label"]) == ("louder", told["text"], "Louder than the others")
+    assert got["rows"][0]["cells"][place] == f.text.split("at ")[1].split()[0]
+    assert not any(row["unlike"] for row in got["rows"][1:])
+    # by how far it is, whichever way it is from the median
+    by_shape = rep.rows("all", "Spectrum diff")["rows"]
+    assert by_shape[-1]["name"] == "b/2.wav" and by_shape[-1]["cells"][5] == "—"
+    # one that was not compared is not unlike them
+    assert [row["name"] for row in rep.rows("unlike")["rows"]] == ["b/1.wav"]
+    assert [(f["which"], f["files"]) for f in rep.filters() if "unlike" in f["which"]] == [
+        ("unlike", 1), ("unlike.louder", 1), ("unlike.no-spectrum", 1)]
+    assert [row["name"] for row in rep.rows("unlike.no-spectrum")["rows"]] == ["b/2.wav"]
+    assert [f["check"] for f in rep.summary()["about"]] == ["unlike"] * 2
+    rep.save(str(tmp_path), ["csv", "findings"])
+    *rows, loud, short = table(tmp_path / "survey.csv")
+    assert loud["unlike"] == "loudness" and float(loud["loudness_off"]) == f.value
+    assert loud["verdict"] == rows[0]["verdict"] == "pass" and loud["not_run"] == ""
+    assert short["not_run"].startswith("unlike: The spectrum was not compared")
+    assert (loud["floor_off"], short["spectrum_off_hz"], rows[0]["unlike"]) == ("", "", "")
+    found = [r for r in table(tmp_path / "survey_findings.csv") if r["check"] == "unlike"]
+    assert [(r["file"], r["kind"]) for r in found] == [
+        ("b/1.wav", "louder"), ("b/2.wav", "no-spectrum"), ("", "all-loudness"),
+        ("", "all-spectrum")]
+
+
+def test_a_figure_that_was_compared_for_none_of_the_files_has_its_reason_on_each_row(tmp_path):
+    paths = recorded(tmp_path, **{f"a__{i}": noise(1 if i < 4 else 0.45, 1, i) for i in range(10)})
+    rep = ran(tmp_path, paths, Level, Unlike)
+    rep.save(str(tmp_path), ["csv"])
+    assert {row["not_run"] for row in table(tmp_path / "survey.csv")} == {
+        "unlike: The spectrum was not compared: that takes 8 files that have one, and there are "
+        "4 here."}
+    # and where nothing was compared, that
+    ran(tmp_path, paths[:3], Level, Unlike).save(str(tmp_path / "a"), ["csv"])
+    assert {row["not_run"] for row in table(tmp_path / "a" / "survey.csv")} == {
+        "unlike: Nothing was compared: that takes at least 10 files whose sound can be read, and "
+        "there are 3 here."}
+    # a file with a reason of its own has both
+    paths += recorded(tmp_path, b__1=noise(0.3))
+    (tmp_path / "c.wav").write_text("not a recording")
+    rep = ran(tmp_path, [*paths, str(tmp_path / "c.wav")], Level, Unlike)
+    rep.save(str(tmp_path / "b"), ["csv"])
+    *_, short, unread = table(tmp_path / "b" / "survey.csv")
+    assert short["not_run"] == (
+        "unlike: The loudness was not compared: this file has none, as when it is very short.; "
+        "unlike: The spectrum was not compared: that takes 8 files that have one, and there are 4 "
+        "here.")
+    assert unread["not_run"].count("unlike: ") == 1
+    # and its check stands over its line in the list, though no file was unlike the others
+    assert [(f["which"], f["files"]) for f in rep.filters() if "unlike" in f["which"]] == [
+        ("unlike", 0), ("unlike.no-loudness", 1)]
 
 
 def test_a_folder_that_would_not_open_is_on_a_row_of_its_own(tmp_path):

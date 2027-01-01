@@ -295,6 +295,8 @@ MESSAGES = {
         '人聲',
     'Join':
         '接縫',
+    'Spectrum diff':
+        '頻譜差',
     'Findings':
         '發現',
     '{} of {} — {}':
@@ -2175,6 +2177,12 @@ MESSAGES = {
         '這支檔讀不到聲音，所以沒有做這項檢查。',
     'Stopped before this was done: {}.':
         '還沒做「{}」就停了。',
+    'Stopped before these were done: {}, {} and {}.':
+        '還沒做「{}」、「{}」和「{}」就停了。',
+    'Something found, but stopped before these were done: {}, {} and {}.':
+        '有找到東西，但還沒做「{}」、「{}」和「{}」就停了。',
+    'Nothing found, but stopped before these were done: {}, {} and {}.':
+        '沒有找到東西，但還沒做「{}」、「{}」和「{}」就停了。',
     'Stopped before these were done: {} and {}.':
         '還沒做「{}」和「{}」就停了。',
     'Something found, but stopped before this was done: {}.':
@@ -2419,6 +2427,94 @@ MESSAGES = {
         '什麼都沒比：同一個資料夾裡前後相鄰的檔，名字沒有只差最後一個數字或時間的。',
     'Nothing to compare it with: no file before or after it in the same folder has a name that differs only by the last number or a time.':
         '沒得比：同一個資料夾裡，前後沒有檔名只差最後一個數字或時間的檔。',
+    'Unlike the other files':
+        '和整批不一樣',
+    'For a folder that should sound alike. The loudness and the shape of the spectrum of every file are held against the median of all the files, and so are the noise and the SNR when they are measured. What is far from it is a note. The figures are those of the other checks: Level and quality has the loudness and the spectrum. It takes at least 10 files. It does not hear a room, and misses some when 30% of the files or more are wrong. The limits were set on short English sentences read in a studio, so with other recordings listen before you decide.':
+        '給應該聽起來都差不多的一批檔用。拿每支檔的響度和頻譜形狀，和整批的中位數比，有量底噪和訊噪比的話也一起比，差很多的列成附註。數字來自其他勾選的檢測：響度和頻譜是「音量和音質」量的。至少要 10 支檔。殘響聽不出來，三成以上的檔都不對的時候會漏。門檻是用錄音室裡的英文短句定的，別的錄音要自己聽過再決定。',
+    'Louder than the others':
+        '比其他檔大聲',
+    '{} dB louder than the median of the files, at {} LUFS.':
+        '比整批的中位數大聲 {} dB，是 {} LUFS。',
+    'Quieter than the others':
+        '比其他檔小聲',
+    '{} dB quieter than the median of the files, at {} LUFS.':
+        '比整批的中位數小聲 {} dB，是 {} LUFS。',
+    'Much quieter than the others':
+        '比其他檔小聲很多',
+    'At least {} dB quieter than the median of the files, and under {} LUFS.':
+        '比整批的中位數至少小聲 {} dB，不到 {} LUFS。',
+    'Noisier than the others':
+        '比其他檔吵',
+    '{} dB more noise than the median of the files, at {} dBFS.':
+        '底噪比整批的中位數高 {} dB，是 {} dBFS。',
+    'Less noise than the others':
+        '比其他檔安靜',
+    '{} dB less noise than the median of the files, at {} dBFS.':
+        '底噪比整批的中位數低 {} dB，是 {} dBFS。',
+    'A lower SNR than the others':
+        '訊噪比低於其他檔',
+    'The SNR is {} dB under the median of the files, at {} dB.':
+        '訊噪比低於整批的中位數 {} dB，是 {} dB。',
+    'A higher SNR than the others':
+        '訊噪比高於其他檔',
+    'The SNR is {} dB over the median of the files, at {} dB.':
+        '訊噪比高於整批的中位數 {} dB，是 {} dB。',
+    'Another spectrum than the others':
+        '頻譜和其他檔不一樣',
+    'The shape of the spectrum is {} dB from the median of the files. It differs most at {} Hz, by {} dB.':
+        '頻譜形狀和整批的中位數差 {} dB，差最多的是 {} Hz 附近，{} dB。',
+    'Loudness not compared':
+        '響度沒有比',
+    'The loudness was not compared: this file has none, as when it is very short.':
+        '響度沒有比：這支檔量不到，例如太短。',
+    'Noise not compared':
+        '底噪沒有比',
+    'The noise was not compared: there is no figure of it for this file.':
+        '底噪沒有比：這支檔沒有這個數字。',
+    'SNR not compared':
+        '訊噪比沒有比',
+    'The SNR was not compared: there is no figure of it for this file.':
+        '訊噪比沒有比：這支檔沒有這個數字。',
+    'Spectrum not compared':
+        '頻譜沒有比',
+    'The spectrum was not compared: this file has none, as when it is silent or very short.':
+        '頻譜沒有比：這支檔量不到，例如沒有聲音或太短。',
+    'Spectrum not compared, at a lower rate':
+        '頻譜沒有比，取樣率比較低',
+    'The spectrum was not compared: most of the files have a higher sample rate.':
+        '頻譜沒有比：大部分的檔取樣率比這支高。',
+    'Loudness of all the files':
+        '整批的響度',
+    'Loudness: the median of {} files is {} LUFS. Unlike the others: {}.':
+        '響度：{} 支檔的中位數是 {} LUFS，差很多的有 {} 支。',
+    'Noise of all the files':
+        '整批的底噪',
+    'Noise: the median of {} files is {} dBFS. Unlike the others: {}.':
+        '底噪：{} 支檔的中位數是 {} dBFS，差很多的有 {} 支。',
+    'SNR of all the files':
+        '整批的訊噪比',
+    'SNR: the median of {} files is {} dB. Unlike the others: {}.':
+        '訊噪比：{} 支檔的中位數是 {} dB，差很多的有 {} 支。',
+    'Spectrum of all the files':
+        '整批的頻譜',
+    'Spectrum: {} files compared. Unlike the others: {}.':
+        '頻譜：比了 {} 支檔，差很多的有 {} 支。',
+    'The loudness was not compared: that takes {} files that have one, and there are {} here.':
+        '響度沒有比：至少要 {} 支檔量得到，這次只有 {} 支。',
+    'The noise was not compared: that takes {} files with a figure of it, and there are {} here.':
+        '底噪沒有比：至少要 {} 支檔有這個數字，這次只有 {} 支。',
+    'The SNR was not compared: that takes {} files that have one, and there are {} here.':
+        '訊噪比沒有比：至少要 {} 支檔有這個數字，這次只有 {} 支。',
+    'The spectrum was not compared: that takes {} files that have one, and there are {} here.':
+        '頻譜沒有比：至少要 {} 支檔量得到，這次只有 {} 支。',
+    'Nothing compared':
+        '都沒有比',
+    'Nothing was compared: that takes at least {} files whose sound can be read, and there are {} here.':
+        '都沒有比：至少要 {} 支讀得到聲音的檔，這次只有 {} 支。',
+    'Loudness and spectrum not compared':
+        '響度和頻譜沒有比',
+    'The loudness and the spectrum were not compared: they are figures of Level and quality, which was not ticked.':
+        '響度和頻譜沒有比：這兩個數字是「音量和音質」量的，這次沒有勾。',
     'Repeated passages':
         '重複的片段',
     'What is there twice: a file that is a copy of another, or a passage that is also in another file or comes back in the same one, because it was pasted in or written again. A copy of a whole file is found however short it is, and a passage when it is at least as long as set here. A copy that was made louder or quieter, resampled, or saved as MP3 is not found, nor a passage that repeats in only some of the channels. In a recording so quiet that most samples are zero, passages are missed.':

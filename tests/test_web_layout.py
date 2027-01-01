@@ -22,6 +22,7 @@ import pytest
 import kudio
 from kudiostudio import theme
 from kudiostudio.session import Marker
+from kudiostudio.tools import recordings
 from kudiostudio.web.app import WINDOW_SIZE
 from kudiostudio.web.panels import survey
 from kudiostudio.web.server import STATIC, LocalServer
@@ -427,8 +428,8 @@ def test_the_page_before_the_run(window, checks, size):
     assert got["go"][3] == pytest.approx(bottom, abs=1) and got["main"][3] <= got["go"][1] + 1
     assert got["main"][1] <= got["source"][1] and got["source"][3] <= got["main"][3]
     assert got["main"][2] <= got["side"][0] + 1 and got["side"][2] <= right + 1
-    # the file itself and the eight that can be ticked: the name, and what it is about beside it
-    assert len(got["rows"]) == 9
+    # the file itself and those that can be ticked: the name, and what it is about beside it
+    assert len(got["rows"]) == 1 + len(recordings.CHECKS)
     for _, name, about, *_ in got["rows"]:
         assert name[2] <= about[0] and name[1] < about[3] and about[1] < name[3]
     # with the keys: the boxes can be come to, and what is built again keeps its place
@@ -462,8 +463,9 @@ def test_a_click_on_the_name_of_a_check(window, checks):
                 (e) => e.getAttribute("aria-label")))];""")
     assert names == ["The file itself", "Recording format", "Steady tones and hum"]
     # and whoever hears the page read can tell the buttons apart, and the boxes
-    assert said[0] == "Settings for The file itself" and len(set(said)) == len(said) == 9
-    assert "Steady tones and hum" in boxes and len(set(boxes)) == len(boxes) == 8
+    ticked = len(recordings.CHECKS)
+    assert said[0] == "Settings for The file itself" and len(set(said)) == len(said) == ticked + 1
+    assert "Steady tones and hum" in boxes and len(set(boxes)) == len(boxes) == ticked
 
     def ticked_at(part, x, y):
         """Whether Steady tones is ticked after a click *x* and *y* of the way over *part*."""
@@ -847,7 +849,7 @@ def test_the_checks_are_reached_with_the_tab_key(window, checks):
       const drawn = getComputedStyle(boxes[1].nextElementSibling);
       return [boxes.length, document.activeElement === boxes[1], boxes[1].tabIndex,
               boxes[1].matches(":focus-visible") ? drawn.outlineStyle : "solid"];
-    """) == [8, True, 0, "solid"]
+    """) == [len(recordings.CHECKS), True, 0, "solid"]
 
 
 #: Of the open file: its name, how much of the height of its plot the waveform takes up, and

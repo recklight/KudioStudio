@@ -33,7 +33,8 @@ const MARKS = { ...Object.fromEntries(TALLY.map(([verdict, , icon]) => [verdict,
 /** Columns with words in them, which are translated; there are too many of the others. */
 const WORDS = ["Band limit", "Join"];
 /** Columns that are of the average of the channels, where Clipped and Flat tops are of each. */
-const AVERAGED = ["Peak", "Full scale", "Grid bits", "Band limit", "Lines", "Comb", "Voice", "Join"];
+const AVERAGED = ["Peak", "Loudness", "Spectrum diff", "Full scale", "Grid bits", "Band limit",
+                  "Lines", "Comb", "Voice", "Join"];
 /** Characters that a name gets in the table before it is cut off. */
 const LONGEST = 40;
 /** The column that is there when a value of the timeline was measured. */
@@ -159,7 +160,8 @@ export class Results {
       pass: false,
     };
     clearTimeout(this.timer);
-    this.picked = this.saved = null;
+    this.picked = null;
+    this.saved = info.saved;             // also by a page that is gone
     this.memory.heard = new Map();       // path -> the findings that were listened to
     // what these were narrowed or compared to may not be in this run
     this.table = { which: "all", column: "", descending: null,
@@ -352,6 +354,13 @@ export class Results {
     const page = el("div", "figure-page");
     let each = null;
     page.append(bar);
+    // the medians, and how many are far from them or why there is none
+    const against = this.info.result.about.filter(({ check }) => check === "unlike");
+    if (against.length) {
+      const about = el("div", "bar");
+      about.append(el("p", "hint", against.map(({ text: said }) => t(said)).join(" ")));
+      page.append(about);
+    }
     const averaged = AVERAGED.filter((name) => columns.includes(name)).map((name) => t(name));
     if (averaged.length && rows.some((row) => row.channels > 1)) {
       const level = columns.includes("Clipped");
@@ -398,11 +407,24 @@ export class Results {
     const why = el("span", "why", t(text));
     why.title = why.textContent;                // the columns can be few, and it is cut off
     node.append(el("span", "", name), ...(verdict === "not checked" ? [why]
-      : figures.map((cell, i) => el("span", "num", this.table.text(cell, i + 1)))));
+      : figures.map((cell, i) => this.figure(row, kind === "file" && row.unlike[i + 1],
+                                             this.table.text(cell, i + 1)))));
     if (kind === "file") node.children[0].prepend(mark(verdict));
     node.children[0].title = `${row.name}\n${kind === "file" ? t(this.info.verdicts[verdict]) : name}`;
     node.classList.toggle("picked", row.path === this.picked?.path);
     node.addEventListener("click", (e) => this.pick(fileLine(row), e));
+    return node;
+  }
+
+  /** One cell. Where it is far from those of the other files, a click on it says how far. */
+  figure(row, unlike, text) {
+    const node = el("span", unlike ? "num unlike" : "num", text);
+    if (!unlike) return node;
+    node.title = t(unlike.text);
+    node.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.pick({ ...fileLine(row), ...unlike, detail: "", f: { ...unlike, start: null } }, e);
+    });
     return node;
   }
 
@@ -536,7 +558,8 @@ export class Results {
   subject({ check, kind }) {
     const { title } = this.info.checks.find((c) => c.code === check);
     return kind === "missing" ? put("Not run: {}", t(title))
-      : ["failed", "alone"].includes(kind) ? t(title) : t("Not about any one file");
+      : ["failed", "alone"].includes(kind) || check === "unlike" ? t(title)
+        : t("Not about any one file");
   }
 
   moreButton(row) {

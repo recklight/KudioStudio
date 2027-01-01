@@ -58,6 +58,7 @@ export class CheckPage {
     this.unsettled = new Map();  // code -> what asks at once what it lacks, as it is set now
     this.again = false;          // whether it was filled in by the run before
     this.told = 0;               // the number of the last run whose end is on the page
+    this.since = -1;             // the number of the state that the page began with
     this.results = new Results(ctx, {
       mayOpenOver: shell.mayOpenOver,
       saveIn: (folder, outputs) => this.saveIn(folder, outputs),
@@ -85,6 +86,7 @@ export class CheckPage {
     const info = await this.ask("describe");
     if (!info || this.info) return;
     this.info = info;
+    this.since = info.serial;
     this.checks = new Map(info.checks.map((c) => [c.code, c]));
     this.memory.missing ??= {};
     if (!this.memory.ticked) {
@@ -101,7 +103,7 @@ export class CheckPage {
     this.results.excerpt.loadColormap();
     this.adopt();
     if (info.run) {
-      if (!info.busy) this.finished();          // while there was no page
+      if (info.run.over) this.finished();       // while there was no page
     } else if (info.result) { this.view = "results"; this.results.load(info); }
     this.draw();
     await this.lacks([...this.checks.keys()]);
@@ -111,8 +113,8 @@ export class CheckPage {
    *  loaded again in the middle of it, or there are two. */
   adopt() {
     const { info: { busy, run } } = this;
-    this.job = !busy ? null : run ? "run" : "save";
-    if (!run || !busy) return;
+    this.job = !busy ? null : run && !run.over ? "run" : "save";
+    if (this.job !== "run") return;
     this.view = "run";
     this.progress = run.progress?.total ? run.progress : null;      // none is left as it ends
     this.time(run.been);
@@ -155,19 +157,19 @@ export class CheckPage {
       else this.progress = e.progress;
       this.drawProgress();
     }
-    if (!e.info) return;
-    if (e.info.busy) {
+    if (!e.info || e.serial <= this.since) return;              // open() was told of it
+    const over = e.info.run?.over && e.info.run.number !== this.told;
+    if (e.info.busy && !over) {
       this.info = { ...this.info, ...e.info };
       if (!this.job) { this.adopt(); this.draw(); }
       return;
     }
-    const over = e.info.run;
-    if (over && over.number === this.told) return;              // open() was told of it
-    this.job = this.progress = null;
+    this.progress = null;
     clearInterval(this.clock);
+    this.info = { ...this.info, ...e.info };
+    this.adopt();                               // the files of a run are saved when it is over
     // with results to show, the page of the run stays until they are there
-    if (over) this.info = { ...this.info, ...e.info };
-    else this.show(e.info);
+    if (!over) this.draw();
     if (e.saved) {
       this.results.saved = e.saved;
       this.results.head();
@@ -197,12 +199,13 @@ export class CheckPage {
     if (got.busy && !this.job) { this.adopt(); this.draw(); }   // another one was before it
   }
 
-  /** A run has ended, or was stopped. What was to be saved then is for the page that is the
-   *  first to ask; what has been ticked here since is for the next run. */
-  async finished() {
+  /** A run has ended, or was stopped. What was ticked to be saved then is the window's to do,
+   *  since a page can be gone by now; what has been ticked here since is for the next run. */
+  finished() {
     const { info } = this;
+    const { run, saved } = info;
     const { stopped, verdicts } = info.result ?? {};
-    this.told = info.run.number;
+    this.told = run.number;
     if (info.result) {
       this.turn("results");
       this.results.load(info);
@@ -213,23 +216,15 @@ export class CheckPage {
           unsure && `${unsure} not clear`, unseen && `${unseen} not checked`,
           idle(info.result)])));
       }
-    }
-    let asked = null;
-    // not by ask(): it is handed over once, however old the answer is
-    try { ({ asked } = await this.ctx.window("survey.hand_over")); } catch { /* as in start() */ }
-    if (this.job === "run") return;             // the next one has begun
-    const toSave = Boolean(asked?.outputs.length && asked.save_to);
-    if (!info.result) {
-      const line = toSave
+      if (saved?.why) this.shell.finished(t(saved.why));
+    } else {
+      const line = run.outputs.length && run.save_to
         ? "Stopped before the first file, so there are no results and nothing was saved."
         : "Stopped before the first file, so there are no results.";
       this.said([line], true);
       this.shell.finished(t(line));
-    } else if (toSave && !stopped) this.saveIn(asked.save_to, asked.outputs);
-    else if (toSave) {
-      this.results.saved = { why: "Stopped, so the files that were ticked were not saved." };
-      this.results.head();
     }
+    this.ctx.window("survey.heard", [run.number]).catch(() => { /* the status bar has it */ });
   }
 
   turn(view) {

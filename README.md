@@ -57,7 +57,7 @@ kudiostudio --lang zh_TW       # the interface in Traditional Chinese
 ## Checking a folder
 
 1. Drop the folder on the window. The folders inside it are read too.
-2. Press **Start checking**. Four of the eight checks are ticked. The others are
+2. Press **Start checking**. Four of the checks are ticked. The others are
    in the same list, and a click on one shows its settings.
 3. Click a line of the list, and press the down arrow for the next. Each one
    plays from a second before the place to 15 seconds after it, or until you
@@ -72,12 +72,13 @@ kudiostudio --lang zh_TW       # the interface in Traditional Chinese
 | [Possible speech](https://recklight.github.io/KudioStudio/checks/#possible-speech) | where somebody may be talking, for you to listen to |  |
 | [Do neighbouring files join](https://recklight.github.io/KudioStudio/checks/#do-neighbouring-files-join) | a long recording cut into files that do not carry on from one another |  |
 | [Repeated passages](https://recklight.github.io/KudioStudio/checks/#repeated-passages) | copies of whole files, and passages that are there twice | yes |
+| [Unlike the other files](https://recklight.github.io/KudioStudio/checks/#unlike-the-other-files) | files that are much louder or quieter than the rest of the folder, or have another spectrum |  |
 | [Changed since the list](https://recklight.github.io/KudioStudio/checks/#changed-since-the-list) | files that are not what they were when a SHA256 list was made |  |
 
 **Possible speech** only points at places to listen to. I set the limits on
 clean and noisy recordings of speech (824 of each, from the VoiceBank-DEMAND
 test set) and on faults I made by program, not on faults of real recorders.
-[The eight checks](https://recklight.github.io/KudioStudio/checks/) has what
+[The checks](https://recklight.github.io/KudioStudio/checks/) has what
 each check misses and what it reports when nothing is wrong.
 
 The results can be saved as CSV files: one with a line per finding, one with the

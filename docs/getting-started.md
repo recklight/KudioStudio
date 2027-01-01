@@ -123,7 +123,7 @@ open, the checks of your last run and how they were set, and everything in
    same place. **Check** at the top brings you back to the list.
 
 [Checking recordings](panels/survey.md) has the rest of the page, and
-[The eight checks](checks.md) what a pass does not tell you.
+[The checks](checks.md) what a pass does not tell you.
 
 ### One file
 

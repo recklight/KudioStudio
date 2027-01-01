@@ -19,7 +19,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import soundfile as sf
 
@@ -46,6 +46,7 @@ WORTH_ASKING = 60.0
 #: why nothing was saved
 NOT_SAVED = {
     "stopped": "Stopped before it was saved.",
+    "no end": "Stopped, so the files that were ticked were not saved.",
     "locked": "No permission to write in that folder.",
     "other": "It could not be saved in that folder.",
 }
@@ -54,6 +55,13 @@ NOT_SAVED = {
 def _plain(value: float, digits: int = 2) -> Optional[float]:
     """*value* for the page: JSON has no nan or inf."""
     return round(float(value), digits) if math.isfinite(value) else None
+
+
+def _known(outputs: Sequence[str]) -> List[str]:
+    """*outputs*, when there are such files."""
+    if unknown := sorted(set(outputs) - set(FILES)):
+        raise ValueError(f"cannot save {', '.join(unknown)}")
+    return list(outputs)
 
 
 @dataclass(frozen=True)
@@ -169,9 +177,9 @@ class SurveyPanel(WebPanel):
         self._at: Optional[Dict[str, Any]] = None
         #: when its first file was begun
         self._since: Optional[float] = None
-        #: what it is of, and what is saved where at its end, for a page that is loaded in the
-        #: middle of it. A page does the saving, and at the very end there can be none, so this
-        #: stays until it is handed to one
+        #: what it is of, what is saved where at its end, and whether it is ``over``, for a page
+        #: that is loaded in the middle of it. At the very end there can be none, so this stays
+        #: until one has heard of that
         self._asked: Optional[Dict[str, Any]] = None
         #: counts them, so a page can tell whether it has shown the end of this one
         self._runs = 0
@@ -179,6 +187,8 @@ class SurveyPanel(WebPanel):
         self._verdicts: Dict[str, str] = {}
         #: whether the results of the last one are in a file
         self._saved = False
+        #: what became of the files that were last to be saved of them, as the page shows it
+        self._files: Optional[Dict[str, Any]] = None
         self._given_up = False          # the window closes over it, and has asked
 
     def _unlocked(self, work: Callable, *args) -> Any:
@@ -192,7 +202,7 @@ class SurveyPanel(WebPanel):
     def info(self) -> Dict:
         return {"busy": self.busy, "n": self._n,
                 "source": self._source.as_dict() if self._source else None,
-                "unsaved": self._unsaved(),
+                "unsaved": self._unsaved(), "saved": self._files,
                 "run": {**self._asked, "verdicts": self._verdicts, "progress": self._at,
                         "been": self._since and time.monotonic() - self._since}
                 if self._asked else None,
@@ -326,9 +336,11 @@ class SurveyPanel(WebPanel):
         listed; ``started`` says whether it is going. The next start of the window has the
         same checks ticked. *lacking* are those of them that the page has said cannot run, so
         that is in the results and no file is in doubt for it. *save_to* is the folder that
-        the page will save the outputs of *setup* in."""
+        the outputs of *setup* are saved in once it is over, whether there is a page then or
+        not; after Stop they are not, since half a list would look like all of it."""
         checks = checkset.made(setup)
         verdicts = checkset.judged(setup.get("verdicts") or {})
+        outputs = _known(setup.get("outputs") or ())
         started = False
         if not self.busy:               # or a Stop that was just pressed would be lost
             self._stop.clear()
@@ -347,10 +359,12 @@ class SurveyPanel(WebPanel):
         else:
             self._report = self._kept = self._since = None
             self._at, self._saved = {"stage": "", "done": 0, "total": 0, "name": ""}, False
+            self._files = None
             self._runs += 1
-            self._asked = {"number": self._runs, "source": source.as_dict(), "save_to": save_to,
-                           "outputs": list(setup.get("outputs") or ()),
-                           "checks": [c.code for c in checks if c.code not in lacking]}
+            asked = self._asked = {
+                "number": self._runs, "source": source.as_dict(), "save_to": save_to,
+                "outputs": outputs, "over": False,
+                "checks": [c.code for c in checks if c.code not in lacking]}
             self._given_up = False
             found: Counter = Counter()
 
@@ -376,7 +390,15 @@ class SurveyPanel(WebPanel):
                     self._report.verdicts = self._verdicts
                     if self._source is source:
                         self._source = self._ran
-                return self._tell
+                    if save_to and outputs and came_to[1].results.stopped:
+                        self._files = {"why": NOT_SAVED["no end"]}
+
+                def over() -> None:
+                    asked["over"] = True
+                    if save_to and outputs and came_to and not came_to[1].results.stopped:
+                        self._write(came_to[1], save_to, outputs)
+                    self._tell()
+                return over
             started = self.start_job(f"Checking {len(source.files)} files …", work,
                                      on_done=done, on_failed=self._failed)
             self.studio.prefs.set("checks", checkset.packed(checks, self._verdicts))
@@ -439,14 +461,10 @@ class SurveyPanel(WebPanel):
         return self.info()
 
     @command
-    def hand_over(self) -> Dict:
-        """For a page that hears that a run is over. ``asked`` has what was to be saved and
-        where for the first one that comes, and is None for any other: with two pages open it
-        is saved once."""
-        asked = None
-        if not self._at:                # or it is the next one that is on
-            asked, self._asked = self._asked, None
-        return {"asked": asked}
+    def heard(self, number: int) -> None:
+        """A page has said that run *number* is over, so the next one that is loaded need not."""
+        if self._asked and self._asked["number"] == number:     # or the next one is on
+            self._asked = None
 
     @command
     def spectra(self, statistic: str = "mean", reference: str = "") -> Dict:
@@ -646,15 +664,19 @@ class SurveyPanel(WebPanel):
     def save(self, folder: str, outputs: Sequence[str]) -> Dict:
         """Save what *outputs* names (`checkset.OUTPUTS`) in *folder*, as a job: for a SHA256
         list every file is read again. The page hears of it in a ``saved`` event."""
-        report = self._results()
-        unknown = sorted(set(outputs) - set(FILES))
-        if unknown or not outputs:
-            raise ValueError(f"cannot save {', '.join(unknown) or 'nothing'}")
+        report, outputs = self._results(), _known(outputs)
+        if not outputs:
+            raise ValueError("cannot save nothing")
         if self.busy:
             self.report("Another job is already running.")
             return {**self.info(), "started": False}
         self._stop.clear()
-        self._given_up, self._asked = False, None
+        self._given_up = False
+        started = self._write(report, folder, outputs)
+        return {**self.info(), "started": started}
+
+    def _write(self, report: Report, folder: str, outputs: Sequence[str]) -> bool:
+        """The job of `save`. A Stop that came as the run ended goes for this as well."""
         tell, language = self._telling(), self.studio.language
 
         def halt() -> None:
@@ -678,13 +700,13 @@ class SurveyPanel(WebPanel):
                 # a list of sums has nothing of what was found
                 self._saved = self._saved or list(outputs) != ["sha256"]
                 self.studio.remember_save_dir(os.path.join(folder, "survey.csv"))
+            self._files = saved
             return lambda: self.publish(info=self.info(), saved=saved)
 
         def failed(message: str) -> Callable[[], None]:
             log.error("nothing saved in %s: %s", folder, message)
             return done({"why": NOT_SAVED["other"]})
-        started = self.start_job("Saving the results …", work, on_done=done, on_failed=failed)
-        return {**self.info(), "started": started}
+        return self.start_job("Saving the results …", work, on_done=done, on_failed=failed)
 
     def at_stake(self) -> Dict[str, Any]:
         """What closing the window now would lose, for the page to ask about first: how far

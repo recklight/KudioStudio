@@ -96,8 +96,11 @@ TIMELINE_METRICS = (("RMS", "dBFS"), ("Peak", "dBFS"), ("Band level", "dBFS"),
 #: millisecond, and noise does not repeat itself over that by chance
 REPEAT_SAMPLES = 64
 
-COLUMNS = ("File", "Rate", "Seconds", "Peak", "Clipped", "Full scale", "Flat tops", "Grid bits",
-           "Band limit", "Lines", "Comb", "Voice", "Join", "Findings")
+#: those that are held against the other files come early, or a window of the usual width ends
+#: before them
+COLUMNS = ("File", "Rate", "Seconds", "Peak", "Loudness", "Spectrum diff", "Clipped",
+           "Full scale", "Flat tops", "Grid bits", "Band limit", "Lines", "Comb", "Voice", "Join",
+           "Findings")
 
 
 @dataclass
@@ -129,6 +132,10 @@ class SurveyRow:
     #: before; nan for the first of a folder
     join_ratio: float = float("nan")
     repeats: bool = False
+    #: the loudness of all of it; minus infinity where nothing is over -70 LUFS
+    lufs: float = float("nan")
+    #: how far the shape of the spectrum is from the median of the run, in dB
+    spectrum_off: float = float("nan")
     problems: List[str] = field(default_factory=list)
     error: str = ""
     #: power per Hz in each bin of a SPECTRUM_SIZE Welch spectrum, for the
@@ -312,37 +319,41 @@ def matches(row: SurveyRow, which: str) -> bool:
     raise ValueError(f"no filter {which!r}")
 
 
-def _sort_value(row: SurveyRow, column: int) -> float:
+def _sort_value(row: SurveyRow, column: str) -> float:
     """What column *column* of the table sorts *row* by; nan when the row
     has nothing there, and those go last either way."""
-    if column == 1:
+    if column == "Rate":
         return float(row.sr)
-    if column == 2:
+    if column == "Seconds":
         return row.seconds
-    if column == 3:
+    if column == "Peak":
         return row.peak_dbfs
-    if column == 4:
+    if column == "Clipped":
         return float(row.clipped)
-    if column == 5:
+    if column == "Full scale":
         return float(row.full_scale) if row.full_scale >= 0 else math.nan
-    if column == 6:
+    if column == "Flat tops":
         return row.flat_tops
-    if column == 7:
+    if column == "Grid bits":
         return row.grid_bits
-    if column == 8:
+    if column == "Band limit":
         return row.band_edge_hz if row.band_limited else math.nan
-    if column == 9:
+    if column == "Lines":
         return float(row.lines) if row.lines >= 0 else math.nan
-    if column == 10:
+    if column == "Comb":
         return row.comb_hz
-    if column == 11:
+    if column == "Voice":
         # the share over its scrambled copy: what the voice column is for
         return row.voice - row.voice_control
-    if column == 12:
+    if column == "Join":
         return math.inf if row.repeats else row.join_ratio
-    if column == 13:
+    if column == "Loudness":
+        return row.lufs
+    if column == "Spectrum diff":
+        return row.spectrum_off
+    if column == "Findings":
         return float(len(row.problems))
-    raise ValueError(f"no column {column}")
+    raise ValueError(f"no column {column!r}")
 
 
 def sort_rows(rows: Sequence[SurveyRow], column: int,
@@ -354,7 +365,7 @@ def sort_rows(rows: Sequence[SurveyRow], column: int,
     if column == 0:
         ordered = sorted(rows, key=lambda r: r.path.lower(), reverse=descending)
         return [r for r in ordered if not r.error] + [r for r in ordered if r.error]
-    keyed = [(r, _sort_value(r, column)) for r in rows]
+    keyed = [(r, _sort_value(r, COLUMNS[column])) for r in rows]
     present = [(r, v) for r, v in keyed if not r.error and not math.isnan(v)]
     present.sort(key=lambda pair: pair[1], reverse=descending)
     return [r for r, _ in present] + [r for r, v in keyed if r.error or math.isnan(v)]
@@ -382,6 +393,7 @@ def cells(row: SurveyRow, shown_name: str) -> List[str]:
     voice = ("—" if math.isnan(row.voice)
              else f"{row.voice * 100:.0f}% / {row.voice_control * 100:.0f}%")
     return [shown_name, str(row.sr), f"{row.seconds:.2f}", _number(row.peak_dbfs),
+            "< -70" if row.lufs == -math.inf else _number(row.lufs), _number(row.spectrum_off),
             str(row.clipped), "—" if row.full_scale < 0 else str(row.full_scale),
             _number(row.flat_tops, "{:.0f}"), _number(row.grid_bits), band,
             "—" if row.lines < 0 else str(row.lines), _number(row.comb_hz, "{:.2f}"), voice,

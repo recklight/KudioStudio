@@ -1,11 +1,11 @@
 ---
 description: >-
-  The eight checks of KudioStudio, one by one: what each of them finds in a
+  The checks of KudioStudio, one by one: what each of them finds in a
   recording, what it lets through, what it reports that is nothing wrong, and
   what its limits were set on.
 ---
 
-# The eight checks
+# The checks
 
 This page says what each check looks for, what gets past it, and what it can
 report when nothing is wrong. Choosing a folder and working through the
@@ -232,7 +232,8 @@ names differ only by the last number, or by the time in them. The step from the
 end of the first to the start of the second is held against the sound on either
 side. Over twice what that would give, the line says **Does not carry on**.
 **Begins with a repeat** means that the second file opens with samples the first
-one ended on.
+one ended on. Each file is compared with the one before it, so this begins with
+the second: the first has none before it.
 
 A file with no such name before or after it is *Cannot tell* and not *Passed*,
 and its line says that there was nothing to compare it with. With no other check
@@ -273,6 +274,45 @@ through if its header has the right length, which one that lost power may not.
 microphone does that: of 824 clean and 824 noisy recordings of speech, none was
 listed.
 
+## Unlike the other files
+
+Not ticked at first: it is for a folder whose files should sound alike, as the
+sentences of one talker or a day at one machine do. The loudness and the shape of
+the spectrum of every file are held against the median of all the files of the
+run, whichever folder they are in. The figures are those of **Level and
+quality**, so that has to be ticked as well.
+
+| Finding | Limit | Result |
+|---|---|---|
+| **Louder than the others**, **Quieter than the others** | 6 dB from the median | Note |
+| **Much quieter than the others** | the same, for a file under -70 LUFS; by how much it is quieter cannot be measured | Note |
+| **Another spectrum than the others** | 7 dB on average (RMS) over the third octaves from 100 Hz to 16 kHz, once both are at one level | Note |
+
+In a folder that varies a lot the limits are wider: the loudness has to be more
+than 3 standard deviations from the median, and the spectrum more than 4 standard
+deviations over what is usual in the folder. The standard deviation is worked out
+from the median absolute deviation, so a few odd files do not widen it.
+
+These are only notes, so the files are among those that passed. **Table** shows
+the figures that are far from the median in a colour of their own, and the box
+over it narrows it to **Unlike the other files**. If such a file should be
+looked at in your project, choose so on the right, as for any other finding.
+
+It takes at least 10 files whose sound can be read, and at least 8 that have the
+figure. With fewer the top of the results says that nothing was compared and why.
+A file that is too short for one of the figures, or whose sample rate is lower
+than that of most, has a note that says so.
+
+**What gets past it.** A room: one sentence with a reverberation time of 0.6 s
+among dry ones was listed 3% of the time. A small step: a file that was made 6 dB
+louder was listed 54% of the time, and one that was made 10 dB louder or quieter
+98%. And a folder in which 30% of the files or more are wrong, since the median
+moves with them.
+
+**What can be fine.** A file that was meant to be different. Two kinds of
+recording in one run are held against each other as well, so check each kind on
+its own.
+
 ## Changed since the list
 
 Not ticked at first, since it needs a list: the **SHA256 list** that was saved
@@ -299,7 +339,8 @@ should know what I had to go by:
   read by two people, clean and with background noise, and longer recordings
   put together from sentences of the same corpus. The limits of **Steady tones
   and hum** were both chosen and counted on it, so expect them to do a little
-  worse on yours.
+  worse on yours. Those of **Unlike the other files** are from 26 talkers of its
+  training set, 40 sentences each, and were counted on the same ones.
 - **Noise, hum, motors, clipping, gaps, lost samples and damaged files** were
   made by program, and mixed into that speech or saved on their own.
 - **Not tried**: a recorder that really lost samples, a recording that really was

@@ -34,7 +34,7 @@ from numpy.lib.stride_tricks import sliding_window_view
 import kudio
 from kudio.core.inspection import Gap
 from kudiostudio.session import file_digest
-from kudiostudio.tools import survey
+from kudiostudio.tools import outliers, survey
 from kudiostudio.tools.checks import (BETWEEN, HEADER, LATER, LENGTH, LISTED, LOOK, MOST_CHUNKS,
                                       NOTE, SAMPLES, TWO_FILES, UNSURE, UNUSABLE, Check, Finding,
                                       Kind, Outcome, Part, Take, stamp)
@@ -208,10 +208,10 @@ def _loud(r: kudio.AudioReport) -> float:
 def whole_report(reports: Sequence[kudio.AudioReport]) -> kudio.AudioReport:
     """One report for a file out of those of its parts. The peak, the clipped
     samples and those at full scale are what one report on the whole file gives.
+    The loudness is nan: `gated_loudness` has that, from every block of the file.
     The rest is close to it, and not the same:
 
-    * the level is the power averaged, and so is the loudness, whose gate then
-      works a part at a time;
+    * the level is the power averaged;
     * the loud moments and the floor are those of the loudest twentieth of the
       parts and the quietest tenth, as kudio has it of the 30 ms frames of one;
       the SNR is what is between them;
@@ -227,14 +227,6 @@ def whole_report(reports: Sequence[kudio.AudioReport]) -> kudio.AudioReport:
     def mean(name: str) -> float:
         return float(np.average([getattr(r, name) for r in reports], weights=seconds))
 
-    def level(name: str) -> float:
-        db = np.array([getattr(r, name) for r in reports])
-        there = ~np.isnan(db)
-        if not there.any():
-            return math.nan
-        power = float(np.average(10.0 ** (db[there] / 10.0), weights=seconds[there]))
-        return 10.0 * math.log10(power) if power > 0 else -math.inf
-
     last = len(reports) - 1
     louds = np.array([_loud(r) for r in reports])
     loud = float(np.sort(louds)[math.ceil(0.95 * last)])
@@ -246,14 +238,36 @@ def whole_report(reports: Sequence[kudio.AudioReport]) -> kudio.AudioReport:
     # only be too quiet to tell
     step = math.gcd(*steps) / 2 ** 23 if steps and loudest.sample_step else 0.0
     clipped = sum(r.clipped_samples for r in reports)
+    power = float(np.average([10.0 ** (r.rms_dbfs / 10.0) for r in reports], weights=seconds))
     return replace(
         loudest, duration=float(seconds.sum()), peak_dbfs=max(r.peak_dbfs for r in reports),
-        rms_dbfs=level("rms_dbfs"), lufs=level("lufs"), clipped_samples=clipped,
+        rms_dbfs=_db(math.sqrt(power)), lufs=math.nan, clipped_samples=clipped,
         clipped_ratio=clipped / (seconds.sum() * loudest.sr),
         full_scale_samples=sum(r.full_scale_samples for r in reports),
         dc_offset=mean("dc_offset"), silence_ratio=float(np.average(silence, weights=seconds)),
         noise_floor_dbfs=floor, estimated_snr_db=loud - floor, sample_step=step,
         grid_bits=1.0 - math.log2(step) if step else math.nan)
+
+
+def gated_loudness(blocks: np.ndarray) -> float:
+    """`kudio.loudness` of a file from that of each of its *blocks*: the mean of the power of
+    those over -70 LUFS and no more than 10 LU under the mean of these."""
+    def mean(kept: np.ndarray) -> float:
+        power = float(np.mean(10.0 ** (blocks[kept] / 10.0))) if kept.any() else 0.0
+        return 10.0 * math.log10(power) if power > 0 else -math.inf
+    loud = blocks > -70.0
+    return mean(loud & (blocks > mean(loud) - 10.0)) if len(blocks) else math.nan
+
+
+def _blocks(part: Part) -> np.ndarray:
+    """The loudness of every 0.4 s that begins in *part*, 0.1 s from one to the next. What is
+    before the part is there for the filter in front of the measurement to settle on."""
+    y, start = part.mean(RUN_ON)
+    if len(y) < round(kudio.MOMENTARY * part.sr):
+        return np.empty(0)
+    hop, offset = round(0.1 * part.sr), round(start * part.sr)
+    lufs = kudio.loudness_over_time(y, part.sr, window=kudio.MOMENTARY, hop=0.1).lufs
+    return lufs[math.ceil((part.first - offset) / hop):math.ceil((part.last - offset) / hop)]
 
 
 class Level(Check):
@@ -363,6 +377,8 @@ class Level(Check):
                 "report": self._report(x, part.sr)
                 if len(x) and not alone and (every or i == part.loudest()) else None})
         return {"report": self._report(y, part.sr), "channels": channels, "frames": len(y),
+                # the report has it of a file read whole
+                "blocks": None if part.whole else _blocks(part),
                 "spectrum": survey.take_spectrum(y, part.sr), "heard": part.heard()[0],
                 "loudest": part.loudest(),
                 "same": kudio.same_channels(*both.T) if both.shape[1] == 2 and part.whole else None}
@@ -370,9 +386,12 @@ class Level(Check):
     def conclude(self, take: Take, measured: Sequence[Any]) -> Outcome:
         parts_read, measured = len(measured), [m for m in measured if m]
         mean = whole_report([m["report"] for m in measured])
+        if measured[0]["blocks"] is not None:
+            mean = replace(mean, lufs=gated_loudness(np.concatenate(
+                [m["blocks"] for m in measured])))
         spectra = [(m["spectrum"], m["frames"]) for m in measured if m["spectrum"] is not None]
         values = {
-            "peak_dbfs": mean.peak_dbfs, "rms_dbfs": mean.rms_dbfs,
+            "peak_dbfs": mean.peak_dbfs, "rms_dbfs": mean.rms_dbfs, "lufs": mean.lufs,
             "clipped": int(mean.clipped_samples), "full_scale": int(mean.full_scale_samples),
             "grid_bits": float(mean.grid_bits), "band_limited": bool(mean.band_limited),
             "band_edge_hz": float(mean.band_edge_hz), "source_rates": tuple(mean.source_rates),
@@ -1168,6 +1187,166 @@ def _again(previous: np.ndarray, head: np.ndarray) -> bool:
     return survey.places(previous, head[:changes[survey.REPEAT_SAMPLES - 1] + 2]).size == 1
 
 
+class Unlike(Check):
+    code = "unlike"
+    title = "Unlike the other files"
+    about = ("For a folder that should sound alike. The loudness and the shape of the spectrum of "
+             "every file are held against the median of all the files, and so are the noise and "
+             "the SNR when they are measured. What is far from it is a note. The figures are "
+             "those of the other checks: Level and quality has the loudness and the spectrum. It "
+             "takes at least 10 files. It does not hear a room, and misses some when 30% of the "
+             "files or more are wrong. The limits were set on short English sentences read in a "
+             "studio, so with other recordings listen before you decide.")
+    group = BETWEEN
+    kinds = {
+        "louder": Kind("Louder than the others", NOTE,
+                       "{} dB louder than the median of the files, at {} LUFS."),
+        "quieter": Kind("Quieter than the others", NOTE,
+                        "{} dB quieter than the median of the files, at {} LUFS."),
+        "faint": Kind("Much quieter than the others", NOTE,
+                      "At least {} dB quieter than the median of the files, and under {} LUFS."),
+        "noisier": Kind("Noisier than the others", NOTE,
+                        "{} dB more noise than the median of the files, at {} dBFS."),
+        "cleaner": Kind("Less noise than the others", NOTE,
+                        "{} dB less noise than the median of the files, at {} dBFS."),
+        "snr-low": Kind("A lower SNR than the others", NOTE,
+                        "The SNR is {} dB under the median of the files, at {} dB."),
+        "snr-high": Kind("A higher SNR than the others", NOTE,
+                         "The SNR is {} dB over the median of the files, at {} dB."),
+        "spectrum": Kind("Another spectrum than the others", NOTE,
+                         "The shape of the spectrum is {} dB from the median of the files. It "
+                         "differs most at {} Hz, by {} dB."),
+        # why a file is not compared by one of them, so that it does not pass for alike
+        "no-loudness": Kind("Loudness not compared", NOTE,
+                            "The loudness was not compared: this file has none, as when it is "
+                            "very short."),
+        "no-floor": Kind("Noise not compared", NOTE,
+                         "The noise was not compared: there is no figure of it for this file."),
+        "no-snr": Kind("SNR not compared", NOTE,
+                       "The SNR was not compared: there is no figure of it for this file."),
+        "no-spectrum": Kind("Spectrum not compared", NOTE,
+                            "The spectrum was not compared: this file has none, as when it is "
+                            "silent or very short."),
+        "other-rate": Kind("Spectrum not compared, at a lower rate", NOTE,
+                           "The spectrum was not compared: most of the files have a higher "
+                           "sample rate."),
+        # of no one file
+        "all-loudness": Kind("Loudness of all the files", NOTE,
+                             "Loudness: the median of {} files is {} LUFS. Unlike the others: {}."),
+        "all-floor": Kind("Noise of all the files", NOTE,
+                          "Noise: the median of {} files is {} dBFS. Unlike the others: {}."),
+        "all-snr": Kind("SNR of all the files", NOTE,
+                        "SNR: the median of {} files is {} dB. Unlike the others: {}."),
+        "all-spectrum": Kind("Spectrum of all the files", NOTE,
+                             "Spectrum: {} files compared. Unlike the others: {}."),
+        "few-loudness": Kind("Loudness not compared", UNSURE,
+                             "The loudness was not compared: that takes {} files that have one, "
+                             "and there are {} here."),
+        "few-floor": Kind("Noise not compared", UNSURE,
+                          "The noise was not compared: that takes {} files with a figure of it, "
+                          "and there are {} here."),
+        "few-snr": Kind("SNR not compared", UNSURE,
+                        "The SNR was not compared: that takes {} files that have one, and there "
+                        "are {} here."),
+        "few-spectrum": Kind("Spectrum not compared", UNSURE,
+                             "The spectrum was not compared: that takes {} files that have one, "
+                             "and there are {} here."),
+        "few-files": Kind("Nothing compared", UNSURE,
+                          "Nothing was compared: that takes at least {} files whose sound can be "
+                          "read, and there are {} here."),
+        "no-figures": Kind("Loudness and spectrum not compared", UNSURE,
+                           "The loudness and the spectrum were not compared: they are figures of "
+                           "Level and quality, which was not ticked."),
+    }
+    columns = ("Loudness", "Spectrum diff")
+    #: what `outliers.compare` takes, under its names: the figure of the other check, the
+    #: kinds for over and under the median, and the unit
+    FIGURES = {"loudness": ("lufs", "louder", "quieter", "LUFS"),
+               "floor": ("noise_dbfs", "noisier", "cleaner", "dBFS"),
+               "snr": ("snr_db", "snr-high", "snr-low", "dB")}
+    #: the column of the table that each kind belongs to
+    SHOWS = {"louder": "Loudness", "quieter": "Loudness", "faint": "Loudness",
+             "noisier": "Noise", "cleaner": "Noise", "snr-low": "SNR", "snr-high": "SNR",
+             "spectrum": "Spectrum diff"}
+
+    @classmethod
+    def describe(cls) -> Dict[str, Any]:
+        """What is said of all the files, and why one was not compared, makes nothing of a
+        file, so the page has no choice for those."""
+        out = super().describe()
+        return {**out, "kinds": {k: out["kinds"][k] for k in cls.SHOWS}}
+
+    def measure(self, part: Part) -> None:
+        """Nothing of its own, but it needs a file that can be read."""
+
+    def conclude(self, take: Take, measured: Sequence[Any]) -> object:
+        return LATER
+
+    def finish(self, tick: Callable[[int, int, str], None]
+               ) -> Mapping[Optional[int], Outcome]:
+        files = [c for c in self.checked if c.waits_for(self)]
+        tick(0, len(files), "")
+        own = [{k: v for o in c.outcomes.values() if o is not LATER for k, v in o.values.items()}
+               for c in files]
+        there = [name for name, (figure, *_) in self.FIGURES.items()
+                 if any(figure in values for values in own)]
+        # Level gives each file a spectrum, or None for one that is too short
+        there += ["spectrum"] if any("spectrum" in values for values in own) else []
+        if len(files) < outliers.FEWEST_FILES:
+            few = self.found("few-files", outliers.FEWEST_FILES, len(files))
+            # nan is not compared, and blank would be not measured
+            none = {f"{name}_off": math.nan for name in there}
+            return {None: Outcome((few,)),
+                    **{c.take.index: Outcome(values=none, done=False) for c in files}}
+        against = outliers.compare(
+            *([values.get(figure) for values in own] for figure, *_ in self.FIGURES.values()),
+            [values.get("spectrum") for values in own], [c.take.info.sr for c in files])
+        out: Dict[Optional[int], Outcome] = {None: Outcome((
+            *(self._of_all(name, against[name]) for name in there),
+            *([] if "loudness" in there else [self.found("no-figures")])))}
+        told = {name: {*against[name].told} for name in there}
+        for i, c in enumerate(files):
+            found = [f for name in there for f in self._of_one(
+                name, against[name], i, i in told[name], own[i])]
+            values = {f"{name}_off": against[name].away[i] for name in there}
+            if "spectrum" in there and against["spectrum"].left_out[i] == "":
+                values["spectrum_off_hz"], values["spectrum_off_db"] = against["spectrum"].bands[i]
+            values["unlike"] = " ".join(name for name in there if i in told[name])
+            out[c.take.index] = Outcome(tuple(found), values, done=any(
+                not against[name].left_out[i] for name in there))
+        return out
+
+    def _of_all(self, name: str, a: outliers.Against) -> Finding:
+        """What there is to say of one figure of all the files together."""
+        if a.reason:
+            return self.found(f"few-{name}", outliers.FEWEST_FIGURES, a.have)
+        if name == "spectrum":
+            return self.found("all-spectrum", a.have, len(a.told), threshold=a.limit, unit="dB")
+        return self.found(f"all-{name}", a.have, f"{a.median:.1f}", len(a.told), value=a.median,
+                          unit=self.FIGURES[name][-1], threshold=a.limit)
+
+    def _of_one(self, name: str, a: outliers.Against, i: int, told: bool,
+                own: Mapping[str, Any]) -> Iterable[Finding]:
+        """The same of one file: how far it is from the median when that is far, or why it is
+        not compared when the others are."""
+        off, where = a.away[i], {"value": a.away[i], "unit": "dB", "threshold": a.limit}
+        if a.left_out[i] and not a.reason:
+            yield self.found("other-rate" if a.left_out[i] == outliers.OTHER_RATE
+                             else f"no-{name}")
+        elif not told:
+            return
+        elif name == "spectrum":
+            hz, db = a.bands[i]
+            yield self.found(name, f"{off:.1f}", round(hz), f"{db:+.1f}", **where)
+        else:
+            figure, over, under, _ = self.FIGURES[name]
+            if own[figure] == -math.inf:
+                yield self.found("faint", f"{-off:.1f}", round(outliers.QUIETEST), **where)
+            else:
+                yield self.found(over if off > 0 else under, f"{abs(off):.1f}",
+                                 f"{own[figure]:.1f}", **where)
+
+
 #: the lengths of a passage that `find_repeats` takes, in samples
 PASSAGE = 128, 1 << 21
 #: how a file is stored that it reads a piece at a time, where the header has the length.
@@ -1606,7 +1785,7 @@ class Changed(Check):
 
 
 #: in the order the page lists them
-CHECKS = (Level, Dropouts, Format, Tones, Speech, Join, Repeats, Changed)
+CHECKS = (Level, Dropouts, Format, Tones, Speech, Join, Repeats, Unlike, Changed)
 
 
 def in_order(paths: Iterable[str]) -> List[str]:
@@ -1619,5 +1798,5 @@ def in_order(paths: Iterable[str]) -> List[str]:
 
 
 __all__ = ["CHECKS", "Level", "Dropouts", "Format", "Tones", "Speech", "Join", "Repeats",
-           "Changed", "as_checked", "in_order", "names_from", "once", "one_folder",
+           "Unlike", "Changed", "as_checked", "in_order", "names_from", "once", "one_folder",
            "read_sums", "sums_from", "write_sums"]

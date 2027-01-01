@@ -49,7 +49,7 @@ kudiostudio --lang zh_TW       # 以繁體中文介面啟動
 ## 檢查一個資料夾
 
 1. 把資料夾拖進視窗。子資料夾也會讀。
-2. 按「開始檢查」。八項檢測預設勾四項，另外四項在同一張清單裡，點一項就看得到它的設定。
+2. 按「開始檢查」。檢測預設勾四項，其他的在同一張清單裡，點一項就看得到它的設定。
 3. 點清單裡的一列就會播，按 ↓ 換下一列。每一處都從前 1 秒播到後 15 秒，要早一點停就按空白鍵。
 
 | 檢測 | 抓什麼 | 預設勾選 |
@@ -61,9 +61,10 @@ kudiostudio --lang zh_TW       # 以繁體中文介面啟動
 | [可能有人講話](https://recklight.github.io/KudioStudio/zh-TW/checks/#possible-speech) | 哪幾段可能有人在講話，讓你去聽 |  |
 | [前後檔接不接得起來](https://recklight.github.io/KudioStudio/zh-TW/checks/#do-neighbouring-files-join) | 一支長錄音切成好幾個檔，前一支的結尾和後一支的開頭接不上 |  |
 | [重複的片段](https://recklight.github.io/KudioStudio/zh-TW/checks/#repeated-passages) | 整支一樣的檔，和出現兩次的片段 | ✓ |
+| [和整批不一樣](https://recklight.github.io/KudioStudio/zh-TW/checks/#unlike-the-other-files) | 比整批大聲或小聲很多的檔，和頻譜不一樣的檔 |  |
 | [檔案有沒有變過](https://recklight.github.io/KudioStudio/zh-TW/checks/#changed-since-the-list) | 和當初做的 SHA256 清單對不起來的檔 |  |
 
-「可能有人講話」只是告訴你該去聽哪裡。門檻是用語音定的（VoiceBank-DEMAND 測試集，乾淨和有雜音的各 824 句），加上我用程式做出來的毛病，沒有用真的錄音機錄壞的檔試過。每一項抓不到什麼、哪些情況沒問題也會列出來，寫在[八項檢測](https://recklight.github.io/KudioStudio/zh-TW/checks/)。
+「可能有人講話」只是告訴你該去聽哪裡。門檻是用語音定的（VoiceBank-DEMAND 測試集，乾淨和有雜音的各 824 句），加上我用程式做出來的毛病，沒有用真的錄音機錄壞的檔試過。每一項抓不到什麼、哪些情況沒問題也會列出來，寫在[各項檢測](https://recklight.github.io/KudioStudio/zh-TW/checks/)。
 
 結果可以存成 CSV：每個發現一列的、每支錄音的數值、每個資料夾的統計，各一份。也可以存一份 SHA256 清單，以後拿來看檔案有沒有變過。
 

@@ -14,7 +14,7 @@ which recordings have a problem and at what second, and a click lets you hear
 it. The files are only read. Nothing in them is changed.
 
 This page is about working with it. What each check finds, and what gets past
-it, is on [The eight checks](../checks.md).
+it, is on [The checks](../checks.md).
 
 ## Choosing the recordings
 
@@ -43,11 +43,12 @@ there.
 
 ![Before the run: the folder, the checks, and the settings of one of them](../images/check_setup.png){ .shot }
 
-Four of the eight are ticked at first: **Level and quality**, **Dropouts and
-silent channels**, **Steady tones and hum** and **Repeated passages**. Of the
-others, **Possible speech** is slow, **Recording format** needs the format
-filled in, **Changed since the list** needs a SHA256 list, and **Do neighbouring
-files join** is only for one recording that was cut into many files.
+Four of them are ticked at first: **Level and quality**, **Dropouts and silent
+channels**, **Steady tones and hum** and **Repeated passages**. Of the others,
+**Possible speech** is slow, **Recording format** needs the format filled in,
+**Changed since the list** needs a SHA256 list, **Do neighbouring files join** is
+only for one recording that was cut into many files, and **Unlike the other
+files** is for a folder whose files should sound alike.
 
 Click a check, and the right side has what it finds and what gets past it, its
 settings, and what each of its findings makes of a file. Only the box in front
@@ -92,13 +93,13 @@ and the files it did not get to are listed as not checked. Stopped while the
 files are still being listed it has no results and saves nothing, and the page
 it was started from says so.
 
-Two checks have a last step, once all the files have been read: **Repeated
-passages** looks for the passages then, and **Changed since the list** for what
-the list has and the folder has not. After a stop, the top of the page names
-those whose last step was not done, and nothing is said yet about files that
-are gone from the folder. A file that was waiting for that step, with nothing
-else found in it, is *Cannot tell* and not *Passed*, with the reason in its
-line.
+Three checks have a last step, once all the files have been read: **Repeated
+passages** looks for the passages then, **Unlike the other files** has a median
+to go by only then, and **Changed since the list** looks for what the list has
+and the folder has not. After a stop, the top of the page names those whose last
+step was not done, and nothing is said yet about files that are gone from the
+folder. A file that was waiting for that step, with nothing else found in it, is
+*Cannot tell* and not *Passed*, with the reason in its line.
 
 Closing the window while it runs asks first and says which file it is at. Only
 **Stop and quit** stops it, and what was found by then is lost.
@@ -189,6 +190,8 @@ without a figure there stay at the end both ways.
 | File | the name from the chosen folder on, with a mark for the result |
 | Rate, Seconds | the sample rate and the length |
 | Peak | the loudest sample of the average of the channels, in dBFS |
+| Loudness | of the average of the channels, in LUFS; `< -70` is too quiet to measure, and `—` is a file shorter than 0.4 s |
+| Spectrum diff | how far the shape of the spectrum is from the median of all the files, in dB. `—` was not compared: the file is too short, has no sound or has a lower sample rate than most, or too few files have a spectrum |
 | Clipped | samples in flat runs at full scale, in all channels together |
 | Full scale | every sample at full scale, one by one, in the average of the channels; with only one channel clipped it can be 0, and **Clipped** has it |
 | Flat tops | tops cut off flat under full scale, as in a recording that was clipped and then turned down, in all channels in which it can be told. `—` where one channel cannot be told and no other has any, and for a file that is **Clipped** in each of them |
@@ -199,7 +202,11 @@ without a figure there stay at the end both ways.
 | Join | how the step into this file compares with what the sound on either side would give, in the average of the channels; `repeat` when it opens with samples the one before ended on |
 | Findings | how many things were found in it, with the notes |
 
-Only the columns of the checks that ran are there. When one of the files has
+Only the columns of the checks that ran are there; **Loudness** and **Spectrum
+diff** come with [Unlike the other files](../checks.md#unlike-the-other-files).
+A line over the table then has the median of the files and how many are far from
+it, or the reason why they were not compared. The figures that are far from it
+have a colour of their own, and a click on one says by how much. When one of the files has
 more than one channel, a line over the table says which columns are of the
 average. Tick **Each channel on a line of its own** beside it, and every channel
 of those files has a line under the one of its file, with its own peak,
@@ -319,6 +326,17 @@ at which the first of them begins. In a file with two channels `same_channels` i
 is louder, `same_delay` by how many samples it is later, and `same_inverted`
 whether it is upside down. A blank `same_channels` was not looked at or could not
 be told, which is not `False`.
+
+`lufs` is the loudness of the file, and `-inf` one that is too quiet to measure.
+With **Unlike the other files** ticked, `unlike` names the figures that are far
+from the median of the files: `loudness`, `floor` for the noise, `snr` and
+`spectrum`. `loudness_off`, `floor_off` and `snr_off` have by how many dB each of
+them is over the median, with a minus under it, and `spectrum_off` how far the
+shape of the spectrum is from it. `spectrum_off_hz` is where that differs most, and
+`spectrum_off_db` by how much. Where `lufs` is `-inf`, `loudness_off` counts from
+-70 LUFS, and the file is further off than that. A file that is not compared by one
+of them has `nan` there and the reason in `not_run`, and what was not measured at
+all is blank.
 
 Times are in seconds from the start of the file, and channels count from 1. The
 sentences are in the language of the window; the names of the checks and the

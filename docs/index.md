@@ -35,7 +35,7 @@ working on one file.
 ## Checking a folder
 
 1. Drop the folder on the window. The folders inside it are read too.
-2. Press **Start checking**. Four of the eight checks are ticked. The others are
+2. Press **Start checking**. Four of the checks are ticked. The others are
    in the same list, and a click on one shows its settings.
 3. Click a line of the list, and press ++arrow-down++ for the next. Each one
    plays from a second before the place to 15 seconds after it, or until you
@@ -50,12 +50,13 @@ working on one file.
 | [Possible speech](checks.md#possible-speech) | where somebody may be talking, for you to listen to |  |
 | [Do neighbouring files join](checks.md#do-neighbouring-files-join) | a long recording cut into files that do not carry on from one another |  |
 | [Repeated passages](checks.md#repeated-passages) | copies of whole files, and passages that are there twice | yes |
+| [Unlike the other files](checks.md#unlike-the-other-files) | files that are much louder or quieter than the rest of the folder, or have another spectrum |  |
 | [Changed since the list](checks.md#changed-since-the-list) | files that are not what they were when a SHA256 list was made |  |
 
 **Possible speech** only points at places to listen to. I set the limits on
 clean and noisy recordings of speech (824 of each, from the VoiceBank-DEMAND
 test set) and on faults I made by program, not on faults of real recorders.
-[The eight checks](checks.md) has what each check misses and what it reports
+[The checks](checks.md) has what each check misses and what it reports
 when nothing is wrong.
 
 The results can be saved as CSV files: one with a line per finding, one with
@@ -105,7 +106,7 @@ what you settle on carries over to code.
     Choosing the checks, going through what was found, the table and the
     charts, and saving the results.
 
--   __[The eight checks](checks.md)__
+-   __[The checks](checks.md)__
 
     ---
 

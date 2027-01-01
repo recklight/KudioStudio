@@ -381,6 +381,9 @@ class Check:
     columns: Tuple[str, ...] = ()
     #: whether it has had its run: what it holds on to is of that one
     ran = False
+    #: the files as the checks have left them, for a `finish` that goes by the figures of
+    #: the others
+    checked: Sequence["Checked"] = ()
 
     def __init__(self, settings: Optional[Mapping[str, Any]] = None):
         # one that was dropped without a word would pass what it was to stop
@@ -504,8 +507,9 @@ NO_ANSWER = {
 #: the same after a stop. What the others came to by then goes first, as the end of a long line
 #: is not on show: one of them has no answer, there is something from them in the list, or nothing
 SO_FAR = "Stopped", "Something found, but stopped", "Nothing found, but stopped"
-#: for one check and for two: no more than those wait for the last file
-CUT_OFF = " before this was done: {}.", " before these were done: {} and {}."
+#: for one check, for two and for three: no more than those wait for the last file
+CUT_OFF = (" before this was done: {}.", " before these were done: {} and {}.",
+           " before these were done: {}, {} and {}.")
 
 
 def _file(kind: str, *figures, **where) -> Finding:
@@ -664,6 +668,7 @@ def run_checks(files: Sequence[str], checks: Sequence[Check], *,
             out.files[-1].outcomes.update(undone)
             each(out.files[-1])
         for check in ready:
+            check.checked = out.files
             waiting = [c for c in out.files if c.waits_for(check)]
             try:
                 # what is said of no file is the only place that has it, so all of it stays
@@ -699,7 +704,7 @@ def _cut_off(c: Checked, waiting: Sequence[Check]) -> None:
     if (any(o is not LATER and o.done for o in c.outcomes.values())
             and all(f.verdict != UNSURE for f in c.findings)):
         so_far = SO_FAR[1 if c.findings else 2]
-    text = so_far + CUT_OFF[len(waiting) > 1].format(*(check.title for check in waiting))
+    text = so_far + CUT_OFF[len(waiting) - 1].format(*(check.title for check in waiting))
     for check in waiting:
         c.outcomes[check.code] = _no_answer(check, "stopped", text)
 

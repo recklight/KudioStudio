@@ -79,9 +79,10 @@ def rec(tmp_path):
 
 
 def finished(studio):
-    for thread in threading.enumerate():
-        if thread.name == "job-survey":         # it tells the page once the job is over
-            thread.join(60)
+    # it tells the page once the job is over, and a run is followed by the one that saves it
+    while threads := [t for t in threading.enumerate() if t.name == "job-survey"]:
+        threads[0].join(60)
+        assert not threads[0].is_alive()
     assert not studio.jobs.running()
     with studio.lock:
         return studio.panel("survey").info()
@@ -121,7 +122,7 @@ def slow(monkeypatch, name="read_excerpt"):
 def test_what_the_page_opens_with(studio):
     got = studio.call("survey.describe")
     assert [c["code"] for c in got["checks"]] == [
-        "level", "dropouts", "format", "tones", "speech", "join", "repeats", "changed"]
+        "level", "dropouts", "format", "tones", "speech", "join", "repeats", "unlike", "changed"]
     assert (got["busy"], got["source"], got["result"], got["n"]) == (False, None, None, 0)
     assert got["setup"] == got["standard"] == checkset.standard() and got["notes"] == []
     assert list(got["outputs"]) == ["csv", "findings", "sha256"]
@@ -129,9 +130,8 @@ def test_what_the_page_opens_with(studio):
     assert got["file_kinds"]["unreadable"] == {"label": "Will not open", "verdict": "unusable"}
     json.dumps(got, allow_nan=False)
     # the page has the columns and the rows of a run from `rows`, and only when it asks
-    assert set(got) == {"id", "serial", "busy", "n", "source", "result", "unsaved", "run", "setup",
-                        "standard",
-                        "notes", "outputs", "checks", "verdicts", "file_kinds", "metrics",
+    assert set(got) == {"id", "serial", "busy", "n", "source", "result", "unsaved", "saved",
+                        "run", "setup", "standard", "notes", "outputs", "checks", "verdicts", "file_kinds", "metrics",
                         "time_pattern"}
     assert got["metrics"][:2] == ["RMS", "Peak"]
 
@@ -1187,6 +1187,73 @@ def test_the_results_are_saved(studio, rec, tmp_path):
     assert "sums_base" not in saved(studio, str(out), ["csv"])
     with pytest.raises(ValueError, match="cannot save pdf"):
         studio.call("survey.save", [str(out), ["pdf"]])
+
+
+def to_save(studio, rec, out, *outputs):
+    """A run that is to save *outputs* in *out*, and what it came to."""
+    studio.call("survey.choose", ["folder", [str(rec)]])
+    assert studio.call("survey.run", [{**LEVEL, "outputs": outputs}, [], str(out)])["started"]
+    return finished(studio)
+
+
+def test_what_was_ticked_is_saved_by_the_window(studio, rec, tmp_path):
+    """With no page there. The one that comes next hears what the run came to, and is told of
+    the files however late it is."""
+    out, drain = tmp_path / "out", _events(studio)
+    out.mkdir()
+    info = to_save(studio, rec, out, "csv")
+    assert (info["saved"]["folder"], info["saved"]["written"]) == (
+        str(out), ["survey.csv", "survey_folders.csv"])
+    assert sorted(os.listdir(out)) == info["saved"]["written"]
+    assert info["run"]["over"] and studio.call("first_page")["check"]
+    begun, over, kept = [e for e in drain() if e["type"] == "panel" and "info" in e]
+    assert not begun["info"]["run"]["over"]
+    # no moment in between, in which a page would say that nothing is to be saved
+    assert over["info"]["busy"] and over["info"]["run"]["over"] and over["info"]["result"]
+    assert over["info"]["saved"] is None and kept["saved"] == info["saved"]
+    studio.call("survey.heard", [info["run"]["number"] - 1])
+    assert studio.panel("survey").info()["run"]
+    studio.call("survey.heard", [info["run"]["number"]])
+    last = studio.call("survey.describe")
+    assert last["run"] is None and last["saved"] == info["saved"]
+    assert not studio.call("first_page")["check"]
+    # the next one has nothing ticked, and what is said is not of the one before
+    checked(studio, rec)
+    assert finished(studio)["saved"] is None and len(os.listdir(out)) == 2
+
+
+def test_a_stop_as_the_run_ends_goes_for_its_files_too(studio, rec, tmp_path, monkeypatch):
+    out, run = tmp_path / "out", survey_page.run_checks
+    out.mkdir()
+
+    def ends(*a, **k):
+        results = run(*a, **k)
+        studio.panel("survey").stop("job")
+        return results
+    monkeypatch.setattr(survey_page, "run_checks", ends)
+    info = to_save(studio, rec, out, "csv")
+    assert not info["result"]["stopped"] and not info["busy"]
+    assert info["saved"] == {"why": NOT_SAVED["stopped"]} and not os.listdir(out)
+
+
+def test_a_run_that_was_stopped_says_that_its_files_were_not_saved(studio, rec, tmp_path,
+                                                                   monkeypatch):
+    """To each page, also one that is loaded later; and not with nothing ticked."""
+    run, out = survey_page.run_checks, tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(survey_page, "run_checks",
+                        lambda *a, **k: run(*a, **{**k, "stop": lambda: True}))
+    info = to_save(studio, rec, out, "csv")
+    assert info["result"]["stopped"] and info["saved"] == {"why": NOT_SAVED["no end"]}
+    assert not os.listdir(out)
+    assert to_save(studio, rec, out)["saved"] is None
+
+
+def test_outputs_that_there_are_not_are_known_before_the_run(studio, rec, tmp_path):
+    studio.call("survey.choose", ["folder", [str(rec)]])
+    with pytest.raises(ValueError, match="cannot save pdf"):
+        studio.call("survey.run", [{**LEVEL, "outputs": ["pdf"]}, [], str(tmp_path)])
+    assert not studio.panel("survey").busy
 
 
 def test_a_recorder_without_a_clock_does_not_stop_the_tables(studio, rec, tmp_path):

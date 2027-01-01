@@ -28,7 +28,8 @@ import numpy as np
 from kudiostudio.tools import survey
 from kudiostudio.tools.checks import (FILE_KINDS, LOOK, NOT_CHECKED, PASS, UNSURE, UNUSABLE,
                                       VERDICTS, Check, Checked, Finding, Outcome, Results, Take)
-from kudiostudio.tools.recordings import CHECKS, as_checked, names_from, sums_from, write_sums
+from kudiostudio.tools.recordings import (CHECKS, Unlike, as_checked, names_from, sums_from,
+                                          write_sums)
 
 #: what makes a file worth listing, the worst first
 FOUND = (UNUSABLE, LOOK, UNSURE)
@@ -52,7 +53,8 @@ MORE = "{} more like it, not listed one by one."
 #: measured
 FIGURES = {"Peak": "peak_dbfs", "Clipped": "clipped", "Full scale": "full_scale",
            "Flat tops": "flat_tops", "Grid bits": "grid_bits", "Band limit": "band_limited",
-           "Lines": "lines", "Comb": "comb_hz", "Voice": "voice", "Join": "seam_ratio"}
+           "Lines": "lines", "Comb": "comb_hz", "Voice": "voice", "Join": "seam_ratio",
+           "Loudness": "lufs", "Spectrum diff": "spectrum_off"}
 #: the same for the filters that `survey_folders.csv` counts; any of them will do
 COUNTED = {"any finding": ("problems", "join_ratio"), "clipped": ("clipped",),
            "band-limited": ("band_limited",), "coarse grid": ("grid_bits",),
@@ -72,7 +74,9 @@ NO_ANSWERS = (SKIPPED, CUT, MISSING, "damaged", "failed")
 #: and by name where it does in one: "speech.short" is all that one has to say of the file, and
 #: "level.short" is not
 NOTHING_SAID = ("speech.short", "join.single", "join.unread", "join.rates", "join.still",
-                "repeats.unread")
+                "repeats.unread", "unlike.no-loudness", "unlike.no-floor", "unlike.no-snr",
+                "unlike.no-spectrum", "unlike.other-rate", "unlike.few-loudness",
+                "unlike.few-floor", "unlike.few-snr", "unlike.few-spectrum", "unlike.no-figures")
 #: the files of each thing that can be saved
 FILES = {"csv": ("survey.csv", "survey_folders.csv"), "findings": ("survey_findings.csv",),
          "sha256": ("survey.sha256",)}
@@ -80,7 +84,9 @@ FILES = {"csv": ("survey.csv", "survey_folders.csv"), "findings": ("survey_findi
 ADDED = ("seam_ratio", "verdict", "clipped_by_channel", "not_run", "channels",
          "peak_dbfs_by_channel", "rms_dbfs_by_channel", "full_scale_by_channel",
          "grid_bits_by_channel", "band_edge_hz_by_channel", "flat_tops", "first_flat_top",
-         "flat_tops_by_channel", "same_channels", "same_gain_db", "same_delay", "same_inverted")
+         "flat_tops_by_channel", "same_channels", "same_gain_db", "same_delay", "same_inverted",
+         "lufs", "unlike", "loudness_off", "floor_off", "snr_off", "spectrum_off",
+         "spectrum_off_hz", "spectrum_off_db")
 #: how many are named of the files that have changed since they were checked, or are gone
 NAMED = 3
 LISTED = ("file", "verdict", "check", "kind", "channel", "start", "end", "value", "unit",
@@ -197,11 +203,14 @@ class Report:
         out, c = [], self._files.get(path)
         for check in self._checks if c else ():
             outcome = c.outcomes.get(check.code)
+            found = self.results.about.get(check.code, Outcome()).findings
+            # with nothing of its own, the reason is the same for all of the files
             if outcome and (outcome.done or outcome.findings):
-                found = [f for f in outcome.findings
-                         if f.kind in NO_ANSWERS or f.name in NOTHING_SAID]
-            else:                       # then the reason is the same for all of the files
-                found = self.results.about.get(check.code, Outcome()).findings
+                own = [f for f in outcome.findings
+                       if f.kind in NO_ANSWERS or f.name in NOTHING_SAID]
+                # and so it is for a figure that none of them was compared by
+                found = own if any(f.kind in NO_ANSWERS for f in own) else [
+                    *own, *(f for f in found if f.name in NOTHING_SAID)]
             out += [f"{check.code}: {say(f.text)}" for f in found]
         return out
 
@@ -261,15 +270,19 @@ class Report:
                 "filters": self.filters(), "columns": columns, "rows": rows}
 
     def _under(self, c: Checked) -> set:
-        """The filters that have *c* in them."""
+        """The filters that have *c* in them. One that was not compared with the others is
+        not unlike them, so that has a filter of its own alone."""
         verdict = c.verdict(self.verdicts)
-        return {"all", verdict, *(["found"] if verdict in FOUND else []),
-                *(name for f in c.findings if f.kind != SKIPPED for name in (f.check, f.name))}
+        found = [f for f in c.findings if f.kind != SKIPPED]
+        return {"all", verdict, *(["found"] if verdict in FOUND else []), *(f.name for f in found),
+                *(f.check for f in found if f.check != Unlike.code or f.kind in Unlike.SHOWS)}
 
     def filters(self) -> List[Dict[str, Any]]:
         """What the list can be narrowed to in this run, with how many files it has then."""
         counts = Counter(name for c in self._seen() for name in self._under(c))
         counts[NOT_CHECKED] = len(self._unseen())
+        # one of a kind stands under the name of its check, even where that has no file
+        named = {name.partition(".")[0] for name, files in counts.items() if files}
         labels = {"all": FILTERS["all"], "found": FILTERS["found"],
                   **{v: VERDICTS[v] for v in (*FOUND, PASS, NOT_CHECKED)}, "file": FILTERS["file"],
                   **{f"file.{k}": kind.label for k, kind in FILE_KINDS.items()}}
@@ -277,13 +290,14 @@ class Report:
             labels[check.code] = check.title
             labels.update({f"{check.code}.{k}": kind.label for k, kind in check.kinds.items()})
         return [{"which": which, "label": label, "files": counts[which]}
-                for which, label in labels.items() if counts[which]]
+                for which, label in labels.items() if counts[which] or which in named]
 
     @staticmethod
     def _line(path: str, verdict: str, text: str, cells: List[str], **rest) -> Dict[str, Any]:
         return {"path": path, "name": cells[0], "verdict": verdict, "text": text, "detail": "",
                 "finding": None, "label": "", "start": None, "more": 0, "seconds": None,
-                "channel": None, "channels": None, "cells": cells, "opens": True, **rest}
+                "channel": None, "channels": None, "cells": cells, "opens": True, "unlike": {},
+                **rest}
 
     def _row(self, c: Checked, shown: survey.SurveyRow, columns: Sequence[str]) -> Dict[str, Any]:
         ranked, listed = self._ranked(c), self._listed(c)
@@ -296,13 +310,17 @@ class Report:
                 cells[column] = ""
         if info is None:
             cells["Rate"] = cells["Seconds"] = ""
+        #: by the place of the cell, what `Unlike` has to say of it
+        unlike = {columns.index(Unlike.SHOWS[f.kind]): {
+            "finding": i, "text": f.text, "label": LABELS[f.name]} for i, f in listed
+            if f.check == Unlike.code and Unlike.SHOWS.get(f.kind) in columns}
         return self._line(path, c.verdict(self.verdicts), first.text if first else "",
                           [cells[column] for column in columns], finding=index,
                           detail=first.detail if first else "",
                           label=LABELS.get(first.name, "") if first else "",
                           start=_plain(first.start) if first else None,
                           channel=first.channel if first else None,
-                          channels=info.channels if info else None,
+                          channels=info.channels if info else None, unlike=unlike,
                           more=max(total - 1, 0), seconds=info.duration if info else None)
 
     def _each(self, path: str, shown: survey.SurveyRow,

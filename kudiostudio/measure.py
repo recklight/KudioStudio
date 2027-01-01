@@ -19,7 +19,7 @@ from typing import Any, Dict, Iterator, NamedTuple, Optional
 import numpy as np
 
 import kudio
-from kudiostudio.tools.recordings import until_the_run_ends, whole_report
+from kudiostudio.tools.recordings import gated_loudness, until_the_run_ends, whole_report
 
 log = logging.getLogger(__name__)
 
@@ -89,8 +89,8 @@ def _measure_long(y: np.ndarray, sr: int) -> Measurement:
             non_finite_samples=sum(r.non_finite_samples for r in reports)),
             math.nan, None, math.nan)
     report = whole_report(reports)
-    report = replace(report, lufs=_gated(_curve(y, sr, GATED).lufs), **_grid(y), **_band(y, sr),
-                     **_floor(y, sr))
+    report = replace(report, lufs=gated_loudness(_curve(y, sr, GATED).lufs), **_grid(y),
+                     **_band(y, sr), **_floor(y, sr))
     curve = _curve(y, sr, kudio.SHORT_TERM)
     return Measurement(report, _true_peak(y, sr), curve, curve.range_lu)
 
@@ -178,16 +178,6 @@ def _curve(y: np.ndarray, sr: int, window: float) -> kudio.LoudnessCurve:
         lufs.append(part.lufs[first - start:])
     times = (np.arange(windows) * hop + size / 2) / sr
     return kudio.LoudnessCurve(np.concatenate(lufs), times, sr, window, HOP)
-
-
-def _gated(lufs: np.ndarray) -> float:
-    """`kudio.loudness` from the loudness of each of its blocks: the mean of the power of
-    those over -70 LUFS and no more than 10 LU under the mean of these."""
-    def mean(kept: np.ndarray) -> float:
-        power = float(np.mean(10.0 ** (lufs[kept] / 10.0))) if kept.any() else 0.0
-        return 10.0 * math.log10(power) if power > 0 else -math.inf
-    loud = lufs > -70.0
-    return mean(loud & (lufs > mean(loud) - 10.0))
 
 
 def _true_peak(y: np.ndarray, sr: int) -> float:

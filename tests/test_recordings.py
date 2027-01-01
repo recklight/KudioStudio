@@ -22,7 +22,7 @@ from kudiostudio.tools import checks, recordings, survey
 from kudiostudio.tools.checks import (
     LOOK, NOT_CHECKED, NOTE, PASS, UNSURE, UNUSABLE, Checked, Outcome, run_checks)
 from kudiostudio.tools.recordings import (
-    CHECKS, Changed, Dropouts, Format, Join, Level, Repeats, Speech, Tones, in_order)
+    CHECKS, Changed, Dropouts, Format, Join, Level, Repeats, Speech, Tones, Unlike, in_order)
 from plain_survey import run_survey
 
 SR = 8000
@@ -100,13 +100,14 @@ def test_every_column_is_what_the_survey_has(folder, clip_run):
     old = run_survey(folder, clip_run=clip_run, voice=True, seams=True)
     new = look(folder, Level({"clip_run": str(clip_run)}), Tones(), Speech(), Join())
     for row, (_, values) in zip(old, new):
-        values.pop("flat_tops")                     # which it does not look for
+        del values["flat_tops"], values["lufs"]     # which it does not look for
         for f in dataclasses.fields(row):
             if f.name in values:
                 assert same(getattr(row, f.name), values[f.name]), (row.name, f.name)
         missing = {f.name for f in dataclasses.fields(row)} - set(values)
         assert missing - {"join_ratio", "repeats"} == {
-            "path", "folder", "sr", "seconds", "modified", "error", "flat_tops"}
+            "path", "folder", "sr", "seconds", "modified", "error", "flat_tops", "lufs",
+            "spectrum_off"}
     # the first of the folder is joined to nothing, and its columns stay blank
     assert "join_ratio" not in new[0][1] and "join_ratio" in new[1][1]
 
@@ -2476,11 +2477,189 @@ def test_looking_for_passages_says_how_far_it_is_and_can_be_stopped(tmp_path):
     assert done.stopped and [f.kind for c in done.files for f in c.findings] == ["stopped"] * 3
 
 
+def alike(tmp_path, n=12, **others):
+    """*n* files that sound alike, in two folders, and *others*, by their names."""
+    for day in "ab":
+        (tmp_path / day).mkdir()
+    return [write(tmp_path / f"{'ab'[i % 2]}/{i:02}.wav", noise(1, seed=i)) for i in range(n)] + [
+        write(tmp_path / f"{name}.wav", *(y if isinstance(y, tuple) else (y,)))
+        for name, y in others.items()]
+
+
+def against(paths, *made):
+    """What `Unlike` says of each of the last files, by name, with the figures; of all of
+    them; and the run."""
+    done = run_checks(paths, [*made, Unlike()])
+    return ({Path(c.take.path).stem: (c.outcomes["unlike"].findings, c.outcomes["unlike"].values)
+             for c in done.files}, [f.text for f in done.about["unlike"].findings], done)
+
+
+def test_what_is_far_from_the_other_files_is_a_note(tmp_path):
+    """One of each: turned up, turned down, under what can be measured, and dull."""
+    y = noise(1, seed=90)
+    paths = alike(tmp_path, loud=4 * y, low=y / 4, faint=(y / 2000, "FLOAT"),
+                  dull=(2 * kudio.lowpass(y, SR, 800), "FLOAT"))
+    said, about, done = against(paths, Level())
+    usual = np.median([kudio.loudness(sf.read(p)[0], SR) for p in paths[:12]])
+    assert about == [f"Loudness: the median of 16 files is {usual:.1f} LUFS. Unlike the others: 3.",
+                     "Spectrum: 16 files compared. Unlike the others: 1."]
+    (loud,), values = said["loud"]
+    assert loud.kind == "louder" and loud.value == pytest.approx(12.04, abs=0.3)
+    assert (loud.unit, loud.threshold, loud.start, loud.channel) == ("dB", 6.0, None, None)
+    assert loud.text == (f"{loud.value:.1f} dB louder than the median of the files, at "
+                         f"{kudio.loudness(4 * y, SR):.1f} LUFS.")
+    assert values["loudness_off"] == loud.value and values["unlike"] == "loudness"
+    assert values["spectrum_off"] < 2
+    (low,), _ = said["low"]
+    assert low.kind == "quieter" and low.value == pytest.approx(-12.04, abs=0.3)
+    assert low.text.startswith(f"{-low.value:.1f} dB quieter than")
+    (faint,), _ = said["faint"]         # nobody knows by how much more
+    assert faint.text == (f"At least {70 + usual:.1f} dB quieter than the median of the files, "
+                          "and under -70 LUFS.")
+    (dull,), values = said["dull"]
+    assert dull.kind == "spectrum" and dull.value == values["spectrum_off"] > dull.threshold >= 7
+    hz, db = values["spectrum_off_hz"], values["spectrum_off_db"]
+    assert dull.text == (f"The shape of the spectrum is {dull.value:.1f} dB from the median of the "
+                         f"files. It differs most at {hz:.0f} Hz, by {db:+.1f} dB.")
+    assert hz > 2000 and db < -20 and values["unlike"] == "spectrum"
+    # it is no reason to look at one that passed without it, and the others have nothing
+    passed = [c.verdict() for c in run_checks(paths, [Level()]).files]
+    assert [c.verdict() for c in done.files] == passed and passed[12] == PASS
+    assert not [name for name, (found, _) in said.items() if found and name.isdigit()]
+    assert all(c.outcomes["unlike"].done for c in done.files)
+
+
+def test_what_is_not_compared_says_so(tmp_path):
+    """Too short for either figure, without a sound, at a lower rate; and one that will not open
+    is not among the files."""
+    y = noise(1, seed=90)
+    paths = alike(tmp_path, short=y[:2000], still=0 * y, slow=(y[:4500], "PCM_16", 4000))
+    (tmp_path / "words.wav").write_text("not a recording")
+    said, about, done = against([*paths, str(tmp_path / "words.wav")], Level())
+    assert about[0].startswith("Loudness: the median of 14 files is")
+    assert about[1].startswith("Spectrum: 12 files compared")
+    short, values = said["short"]
+    assert kinds(short) == [("no-loudness", None), ("no-spectrum", None)]
+    assert math.isnan(values["loudness_off"]) and "spectrum_off_hz" not in values
+    assert values["unlike"] == "" and not done.files[12].outcomes["unlike"].done
+    assert kinds(said["still"][0]) == [("faint", None), ("no-spectrum", None)]
+    assert kinds(said["slow"][0]) == [("other-rate", None)]
+    assert kinds(said["words"][0]) == [("skipped", None)]
+
+
+@pytest.mark.parametrize("n, made, about", [
+    (9, [Level], ["Nothing was compared: that takes at least 10 files whose sound can be read, "
+                  "and there are 9 here."]),
+    (12, [Dropouts], ["The loudness and the spectrum were not compared: they are figures of Level "
+                      "and quality, which was not ticked."])], ids=["files", "figures"])
+def test_with_nothing_compared_no_file_has_passed_for_it(tmp_path, n, made, about):
+    paths = alike(tmp_path, n)
+    (tmp_path / "words.wav").write_text("not a recording")
+    said, heard, done = against([*paths, str(tmp_path / "words.wav")], *(c() for c in made))
+    assert heard == about and done.about["unlike"].findings[0].verdict == UNSURE
+    assert not any(found for name, (found, _) in said.items() if name != "words")
+    assert not any(c.outcomes["unlike"].done for c in done.files[:n])
+    # blank is a figure that nothing measured
+    assert {str({k: v for k, v in values.items() if k.endswith("_off")})
+            for name, (_, values) in said.items() if name != "words"} == {
+        "{'loudness_off': nan, 'spectrum_off': nan}" if n < 10 else "{}"}
+    # with nothing else ticked none of them was checked
+    alone = against(paths)[2]
+    assert {c.verdict() for c in alone.files} == {NOT_CHECKED}
+
+
+def test_a_figure_that_too_few_files_have_is_not_compared(tmp_path):
+    """Said once for all of them, and the other figure is compared."""
+    paths = alike(tmp_path, 7, **{f"s{i}": noise(0.45, seed=20 + i) for i in range(6)})
+    said, about, _ = against(paths, Level())
+    assert about[0].startswith("Loudness: the median of 13 files")
+    assert about[1:] == ["The spectrum was not compared: that takes 8 files that have one, and "
+                         "there are 7 here."]
+    assert not any(found for found, _ in said.values())
+    assert all(math.isnan(v["spectrum_off"]) for _, v in said.values())
+
+
+class Background(Format):
+    """A check with the figures that *of* gives for the file at a place in the list."""
+    code = "noise"
+
+    def __init__(self, of):
+        super().__init__()
+        self.of = of
+
+    def missing(self, files):
+        return ""
+
+    def conclude(self, take, measured):
+        return Outcome(values=self.of(take.index))
+
+
+def test_noise_that_was_turned_up_with_the_rest_is_said_once(tmp_path):
+    """Its floor is as far from the median as one that is listed."""
+    said, about, _ = against(alike(tmp_path), Background(lambda i: {
+        "lufs": -24.0 + 12 * (i == 2), "noise_dbfs": -60.0 + 12 * (i in (2, 7))}))
+    assert [text.split()[-1] for text in about] == ["1.", "1."]
+    assert said["02"][1]["floor_off"] == said["07"][1]["floor_off"] == 12.0
+    assert [kinds(said[name][0]) for name in ("02", "07")] == [
+        [("louder", None)], [("noisier", None)]]
+    assert [said[name][1]["unlike"] for name in ("02", "07")] == ["loudness", "floor"]
+
+
+def test_the_noise_and_the_snr_are_compared_once_a_check_has_them(tmp_path):
+    said, about, _ = against(alike(tmp_path), Background(lambda i: {
+        "noise_dbfs": {3: -40.0, 4: -90.0}.get(i, -62 - i % 3),
+        "snr_db": {3: 15.0, 5: math.nan, 6: 70.0}.get(i, 38 + i % 3)}))
+    assert about == ["Noise: the median of 12 files is -63.0 dBFS. Unlike the others: 2.",
+                     "SNR: the median of 11 files is 39.0 dB. Unlike the others: 2.",
+                     "The loudness and the spectrum were not compared: they are figures of Level "
+                     "and quality, which was not ticked."]
+    assert {name: [f.text for f in found] for name, (found, _) in said.items() if found} == {
+        "03": ["23.0 dB more noise than the median of the files, at -40.0 dBFS.",
+               "The SNR is 24.0 dB under the median of the files, at 15.0 dB."],
+        "04": ["27.0 dB less noise than the median of the files, at -90.0 dBFS."],
+        "05": ["The SNR was not compared: there is no figure of it for this file."],
+        "06": ["The SNR is 31.0 dB over the median of the files, at 70.0 dB."]}
+    assert said["03"][1]["floor_off"] == 23.0 and said["03"][1]["unlike"] == "floor snr"
+
+
+def test_the_loudness_of_a_long_file_is_that_of_what_is_loud_in_it(tmp_path, monkeypatch):
+    """Or one that is mostly pauses would be quieter than the short ones beside it."""
+    y = noise(12)
+    y[2 * SR:] /= 30
+    path = write(tmp_path / "take.wav", y, "PCM_24")
+    in_parts(monkeypatch)
+    _, values = look(path, Level())
+    assert values["lufs"] == pytest.approx(kudio.loudness(y, SR), abs=0.5)
+    assert look(write(tmp_path / "still.wav", 0 * y), Level())[1]["lufs"] == -math.inf
+
+
+def test_the_loudness_of_a_long_file_is_that_of_its_moments_and_not_of_its_parts(
+        tmp_path, monkeypatch):
+    """A door in a minute that is quiet otherwise is half a second of the file, and not a
+    minute. What is silent does not lower the mean that the gate goes by. And an offset is
+    heard as a knock where a file begins, but not where a part does."""
+    door = noise(12)
+    door[8 * SR:] *= 0.002
+    door[10 * SR:10 * SR + SR // 2] = 4 * noise(0.5, seed=1)
+    pauses = 0 * noise(60)
+    pauses[:6 * SR], pauses[6 * SR:30 * SR] = noise(6), noise(24, seed=1) / 8
+    paths = [write(tmp_path / f"{name}.wav", y, "PCM_24")
+             for name, y in (("door", door), ("pauses", 0.2 + pauses))]
+    whole = [kudio.loudness(sf.read(p)[0], SR) for p in paths]
+    in_parts(monkeypatch, 4)
+    for (_, values), lufs in zip(look(paths, Level()), whole):
+        assert values["lufs"] == pytest.approx(lufs, abs=0.02)
+    # parts that are shorter than what is measured, as with very many channels
+    in_parts(monkeypatch, 0.1)
+    monkeypatch.setattr(recordings, "RUN_ON", 0.1)
+    assert math.isnan(look(paths[0], Level())[1]["lufs"])
+
+
 def test_all_of_them_at_once_and_none_ends_in_an_error(folder):
     settings = {"format": {"rate": SR}, "changed": {"sums": __file__}}
     done = run_checks(folder, [c(settings.get(c.code)) for c in CHECKS])
     assert not [f for c in done.files for f in c.findings if f.kind == "failed"]
-    assert list(done.about) == ["changed"]          # there is no sum in this file
+    assert {*done.about} == {"changed", "unlike"}   # there is no sum in this file
     assert len({c.code for c in CHECKS}) == len(CHECKS)
     assert [c.code for c in CHECKS if c.on] == ["level", "dropouts", "tones", "repeats"]
     assert json.dumps([c.describe() for c in CHECKS])

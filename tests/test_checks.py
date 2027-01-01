@@ -1275,7 +1275,11 @@ def test_after_a_stop_a_file_says_what_was_not_done_and_what_was(tmp_path, chine
                           stop=lambda: len(heard) == 2)
         assert done.stopped and len(done.files) == 1 and "Louder" in done.undone
         return {f.text for f in done.files[0].findings if f.kind == "stopped"}
+    class Third(Second):
+        code, title = "third", "Third"
     louder, both = " before this was done: Louder.", " before these were done: Louder and Second."
+    three = " before these were done: Louder, Second and Third."
+    assert said(Peak, Louder, Second, Third) == {f"Nothing found, but stopped{three}"}
     assert said(Louder) == said(Broken, Louder) == said(Alone, Louder) == {f"Stopped{louder}"}
     # what was found goes first: the end of a line that is too long is not on show
     assert said(Peak, Louder) == said(Alone, Peak, Louder) == {f"Nothing found, but stopped{louder}"}
@@ -1286,6 +1290,7 @@ def test_after_a_stop_a_file_says_what_was_not_done_and_what_was(tmp_path, chine
     for start, shown in zip(checks.SO_FAR, ("還沒做", "有找到東西，但還沒做", "沒有找到東西，但還沒做")):
         assert chinese(start + louder) == f"{shown}「Louder」就停了。"
         assert chinese(start + both) == f"{shown}「Louder」和「Second」就停了。"
+        assert chinese(start + three) == f"{shown}「Louder」、「Second」和「Third」就停了。"
     assert chinese("Stopped before this was done: Repeated passages.") == "還沒做「重複的片段」就停了。"
 
 

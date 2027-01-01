@@ -366,6 +366,9 @@
 .figure-line.picked, .figure-line.picked > *, .figure-line.picked:hover, .figure-line.picked:hover > * { background: var(--primary-soft); }
 .figure-line.picked > :first-child { box-shadow: inset 3px 0 0 var(--primary); }
 .figure-line .mark { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
+/* far from the other files, and a click says how far */
+.figure-line .unlike { color: var(--caution); font-weight: 700; text-decoration: underline dotted; text-underline-offset: 3px; }
+.figure-line .unlike:hover { text-decoration-style: solid; }
 /* under the name of its file, which has the mark in front of it */
 .figure-line.channel > :first-child { padding-left: 30px; color: var(--hint); }
 
