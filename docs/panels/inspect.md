@@ -32,9 +32,10 @@ its settings are remembered for the next run.
 
 `n_fft` goes up to 65536 and `hop_length` to 16384. At 192 kHz a 65536-point
 frame is 0.34 s, and its bins are 2.9 Hz apart, fine enough to tell two
-narrowband lines a few hertz apart. The image is capped at 64 million values;
+narrowband lines a few hertz apart. The image is capped at 256 million values;
 past that, the status line says how many frames and bins it would take and
-asks for a larger `hop_length` or a smaller `n_fft`.
+asks for a larger `hop_length` or a smaller `n_fft`. It says so sooner when
+`n_fft` is many times `hop_length`, as 65536 is with a hop of 16.
 
 **Log frequency axis** spreads the low octaves of the STFT view: the axis
 starts at the first bin above 0 Hz and is marked at each decade, and at 2 and

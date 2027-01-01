@@ -1356,6 +1356,9 @@ def test_a_check_says_what_it_is_missing(tmp_path):
     (done,) = run_checks([path], [Listed(), Peak()]).files
     assert done.verdict() == UNSURE
     assert [f.text for f in done.findings] == ["Choose the SHA256 list first."]
+    # nor about a file whose owner was told before
+    done = run_checks([path], [Listed(), Peak()], told=["listed", "peak"])
+    assert done.files[0].verdict() == PASS and list(done.about) == ["listed"]
 
 
 def test_a_check_can_leave_a_file_out(tmp_path):

@@ -52,7 +52,8 @@ files join** is only for one recording that was cut into many files.
 Click a check, and the right side has what it finds and what gets past it, its
 settings, and what each of its findings makes of a file. Only the box in front
 of it ticks it or takes the tick away. A check that still needs something, such
-as the SHA256 list, says so in its line and is left out until it has it. **The
+as the SHA256 list, says so in its line and is left out until it has it. If it
+is ticked all the same, the results name it at the top, with the reason. **The
 file itself** has no box: whether a file opens, breaks off or has no sound at
 all is always looked at. For that, every file is read from beginning to end
 whatever is ticked.
@@ -67,8 +68,8 @@ they often have your name in them.
 
 Under the checks, **Choose** beside the files to save has the results written to
 a folder as soon as the run is over, for one that runs overnight. A run that you
-stop is not saved by itself: press **Save the results…** for that. They can be
-saved afterwards just as well.
+stop is not saved by itself, and the top of the results says so: press **Save
+the results…** for that. They can be saved afterwards just as well.
 
 ## While it runs
 
@@ -78,12 +79,18 @@ The page says which file it has reached, how long it has taken and, after the
 first five seconds, about how much longer it will take. That is worked out from
 the number of files that are done, so a few long ones at the end make it wrong.
 
+With SciPy 1.13 the four checks that are ticked at first take about three times
+as long as with 1.15 or newer: on my computer, 8 seconds against 2.4 for the
+same 100 files. Most of the difference is in **Level and quality**.
+
 **Found so far** counts the files that are not usable and those worth a look.
 It is not the final count: the checks that compare files with one another run
 last.
 
 **Stop** ends it after what is being read. What was finished by then is shown,
-and the files it did not get to are listed as not checked.
+and the files it did not get to are listed as not checked. Stopped while the
+files are still being listed it has no results and saves nothing, and the page
+it was started from says so.
 
 Two checks have a last step, once all the files have been read: **Repeated
 passages** looks for the passages then, and **Changed since the list** for what
@@ -193,9 +200,17 @@ without a figure there stay at the end both ways.
 
 Only the columns of the checks that ran are there. When one of the files has
 more than one channel, a line over the table says which columns are of the
-average. The box over the table narrows it to one result, one check or one kind
-of finding, with the number of files beside each. A click on a line shows and
-plays that file, as in the list.
+average. Tick **Each channel on a line of its own** beside it, and every channel
+of those files has a line under the one of its file, with its own peak and
+clipped samples. With **Every channel in full (slower)** ticked in **Level and
+quality**, the line also has the samples at full scale, the bits and the band
+limit. The other columns are blank there. The order, the box over the table and
+the sound stay those of the files.
+
+The box over the table narrows it to one result, one check or one kind
+of finding, with the number of files beside each. A file that was not checked
+has the reason in place of its figures. A click on a line shows and plays that
+file, as in the list.
 
 ## Folder spectra
 
@@ -278,9 +293,23 @@ says so as well.
 
 | Tick | Files | What is in them |
 |---|---|---|
-| **Figures of every file, and of each folder (CSV)** | `survey.csv`, `survey_folders.csv` | a line per file with every figure and its result; a line per folder with how many files there are of each result |
+| **Figures of every file, and of each folder (CSV)** | `survey.csv`, `survey_folders.csv` | a line per file with every figure and its result, and in `not_run` the checks that have no answer for it, with the reason; a line per folder with how many files there are of each result. The files that were not checked are in both, and a folder that would not open has a line of its own |
 | **Everything that was found (CSV)** | `survey_findings.csv` | a line per finding: the file, the result, the check, the channel, from when to when, the value and the limit, the other file if there is one, and the sentence. The files that were not checked are at the end, with the reason |
 | **SHA256 list, to see later whether a file has changed** | `survey.sha256` | one sum per file, for [Changed since the list](../checks.md#changed-since-the-list) later, or for `sha256sum -c` |
+
+The figures in `survey.csv` are of the average of the channels, and so is
+`clipped`, unlike the column in the table. The lines, the comb and the voice are
+those of the loudest channel when hardly anything is left in the average.
+
+Of a file with more than one channel, the figures of each are in the columns whose
+names end in `_by_channel`, from the first channel on with a space between them.
+`nan` is a channel without one, as when its band reaches the top, and `-inf` is
+the peak and the level of a channel that is zero throughout. What begins with a
+minus has one more space in front, or a spreadsheet would work it out as a
+formula. **Level and quality** always gives the peak, the level and the clipped
+samples of each channel, and with **Every channel in full (slower)** ticked the
+samples at full scale, the bits and the band limit too. Of a file with one channel
+these columns are blank, and `channels` says 1.
 
 Times are in seconds from the start of the file, and channels count from 1. The
 sentences are in the language of the window; the names of the checks and the

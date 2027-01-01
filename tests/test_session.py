@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import contextlib
 import sys
+import tracemalloc
 import types
 from pathlib import Path
 
 import numpy as np
 import pytest
+import soundfile as sf
 
 import kudio
+from kudiostudio import session as session_module
 
 
 def test_load_sets_audio_and_original(session, tone):
@@ -21,6 +24,162 @@ def test_load_sets_audio_and_original(session, tone):
     original = session.original()
     assert original is not None
     assert np.allclose(original[0], session.y)
+
+
+def _bands(rate: int, seconds: float, channels: int) -> np.ndarray:
+    noise = np.random.default_rng(0).standard_normal((round(rate * seconds), channels))
+    return (0.1 * noise * np.linspace(1, 0.2, channels)).astype(np.float32)
+
+
+@pytest.mark.parametrize("name, channels", [("a.wav", 2), ("a.flac", 2), ("a.wav", 6), ("a.ogg", 2),
+                                            ("a.mp3", 2), ("a.wav", 1)])
+def test_a_long_take_opens_as_file_load_reads_it(session, tmp_path, name, channels):
+    """Two and a half minutes, which are averaged a minute at a time."""
+    path = tmp_path / name
+    kudio.save_wave(path, _bands(8000, 150, channels), 8000)
+    session.load_file(path)
+    want, sr = kudio.file_load(path)
+    assert session.sr == sr and session.y.dtype == np.float32
+    assert np.array_equal(session.y, want)
+
+
+@pytest.mark.parametrize("channels", [1, 2])
+def test_a_flac_that_does_not_say_how_long_it_is_opens(session, tmp_path, monkeypatch, channels):
+    """One that was written to a pipe. It is not taken for the longest there can be, for which
+    there is no room."""
+    path = tmp_path / "piped.flac"
+    kudio.save_wave(path, _bands(8000, 150, channels), 8000)
+    want, _ = kudio.file_load(path)
+    whole = bytearray(path.read_bytes())
+    whole[21] &= 0xF0                           # the count of the samples is the 36 bits there
+    whole[22:26] = bytes(4)
+    path.write_bytes(whole)
+    assert sf.info(str(path)).frames >= 2 ** 62
+    monkeypatch.setattr(session_module, "_room", lambda: 500 << 20)
+    session.load_file(path)
+    assert np.array_equal(session.y, want)
+
+
+@pytest.mark.parametrize("said", [0.3, 1.5])
+def test_a_length_in_the_header_that_is_wrong_is_not_the_length(session, tmp_path, monkeypatch,
+                                                                said):
+    path = tmp_path / "take.wav"
+    kudio.save_wave(path, _bands(8000, 150, 2), 8000)
+    want, info = kudio.file_load(path)[0], sf.info(str(path))
+    info.frames = round(said * info.frames)
+    monkeypatch.setattr(sf, "info", lambda p: info)
+    session.load_file(path)
+    assert np.array_equal(session.y, want)
+
+
+def test_a_short_block_after_one_that_has_no_room_stays_behind_it(session, tmp_path,
+                                                                  monkeypatch):
+    path = tmp_path / "take.wav"
+    kudio.save_wave(path, _bands(8000, 150, 2), 8000)
+    want, info = kudio.file_load(path)[0], sf.info(str(path))
+    whole = np.concatenate([block.own for block in kudio.file_blocks(path)])
+    info.frames = 120 * 8000
+    monkeypatch.setattr(sf, "info", lambda p: info)
+    monkeypatch.setattr(kudio, "file_blocks", lambda p: [
+        types.SimpleNamespace(own=own) for own in np.split(whole, [90 * 8000, 140 * 8000])])
+    session.load_file(path)
+    assert np.array_equal(session.y, want)
+
+
+def test_a_long_take_in_stereo_is_never_there_twice(session, tmp_path):
+    path = tmp_path / "take.wav"
+    kudio.save_wave(path, _bands(8000, 1200, 2), 8000)
+    tracemalloc.start()
+    try:
+        session.load_file(path)
+        _, high = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert high < 1.5 * session.y.nbytes
+
+
+def test_a_clip_is_in_memory_once_until_it_is_edited(session, tmp_path):
+    path = tmp_path / "take.wav"
+    kudio.save_wave(path, _bands(8000, 150, 8), 8000)
+    tracemalloc.start()
+    try:
+        session.load_file(path)
+        kept, high = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    size = session.y.nbytes
+    assert kept < 1.1 * size
+    # eight channels at once are eight times the size, before there is an average of them
+    assert high < 8 * size
+    assert session.original()[0] is session.y and not session.can_compare()
+
+
+def test_undo_revert_and_redo_give_back_the_array_there_was(session):
+    first = session.y
+    session.set_audio(first * 0.5, session.sr, undo_label="gain", keep_original=True)
+    edited = session.y
+    before = first.copy(), edited.copy()
+    session.undo()
+    assert session.y is first
+    session.redo()
+    assert session.y is edited
+    session.revert()
+    assert session.y is first
+    session.undo()
+    assert session.y is edited
+    assert np.array_equal(first, before[0]) and np.array_equal(edited, before[1])
+
+
+def test_a_recording_is_not_the_array_it_was_handed_over_in(session):
+    """Whoever recorded it may go on to use the same buffer for the next take."""
+    buffer = np.full(1600, 0.25, np.float64)
+    session.set_audio(buffer, 16000, name="recording")
+    buffer[:] = 0
+    assert np.all(session.y == 0.25) and np.all(session.original()[0] == 0.25)
+    assert session.y.dtype == np.float32 and not session.can_compare()
+
+
+def test_a_file_there_is_no_room_for_is_not_read(session, tmp_path, monkeypatch):
+    """Linux promises the memory and ends the program that fills it."""
+    path = tmp_path / "long.wav"
+    kudio.save_wave(path, np.zeros((16000, 2), np.float32), 16000)
+    before = session.y
+    read = []
+    for name in ("file_load", "file_blocks"):
+        real = getattr(kudio, name)
+        monkeypatch.setattr(kudio, name, lambda *a, real=real, **k: read.append(a) or real(*a, **k))
+    # the average takes 64 kB, and 14 times that to work in
+    monkeypatch.setattr(session_module, "_room", lambda: 959_000)
+    with pytest.raises(MemoryError):
+        session.load_file(path)
+    assert session.y is before and not read
+    monkeypatch.setattr(session_module, "_room", lambda: 961_000)
+    session.load_file(path)
+    assert session.name == "long.wav" and read
+
+
+def test_a_long_file_needs_400_mb_to_work_in_and_no_more(session, tmp_path, monkeypatch):
+    path = tmp_path / "long.wav"
+    kudio.save_wave(path, _bands(8000, 30, 1), 8000)
+    info = sf.info(str(path))
+    info.frames = 20_000_000                    # 76 MB, and the file is large enough for them
+    monkeypatch.setattr(sf, "info", lambda p: info)
+    monkeypatch.setattr(session_module, "_room", lambda: 470 << 20)
+    with pytest.raises(MemoryError):
+        session.load_file(path)
+    monkeypatch.setattr(session_module, "_room", lambda: 480 << 20)
+    session.load_file(path)
+    assert session.name == "long.wav"
+
+
+def test_how_much_room_there_is(monkeypatch):
+    assert session_module._room() > 1 << 20
+    told = "MemTotal:  8000000 kB\nMemAvailable:   2048 kB\nSwapFree:   1024 kB\n"
+    monkeypatch.setattr("builtins.open", lambda *a, **k: contextlib.nullcontext(
+        told.splitlines(keepends=True)))
+    assert session_module._room() == 3 << 20
+    told = "MemTotal:  8000000 kB\n"
+    assert session_module._room() == np.inf
 
 
 def test_the_channels_of_the_file_are_known_after_they_are_mixed(session, tmp_path, monkeypatch):

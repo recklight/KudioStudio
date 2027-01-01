@@ -9,7 +9,7 @@ how much it matters.
 A clipped left channel does not show in the average of the two, and two that
 are turned against each other leave nothing of it. So what can go wrong in one
 channel is looked for in each, and the rest in the loudest, while the table and
-the CSV have the figures of the average.
+the CSV have the figures of the average, with those of each channel beside them.
 """
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ FRAME = 0.03
 RUN_ON = 1.0
 
 
-def _until_the_run_ends(y: np.ndarray, at: int, sr: int, top: float = 1.0) -> int:
+def until_the_run_ends(y: np.ndarray, at: int, sr: int, top: float = 1.0) -> int:
     """*at*, or where the run at full scale that lies across it ends. A run cut
     in two is counted by neither half, or by both."""
     if not 0 < at < len(y) or abs(y[at - 1]) < FULL_SCALE * top:
@@ -182,7 +182,7 @@ def _loud(r: kudio.AudioReport) -> float:
     return _db(math.sqrt(max(10.0 ** (r.rms_dbfs / 10.0) - r.dc_offset ** 2, 0.0)))
 
 
-def _whole(reports: Sequence[kudio.AudioReport]) -> kudio.AudioReport:
+def whole_report(reports: Sequence[kudio.AudioReport]) -> kudio.AudioReport:
     """One report for a file out of those of its parts. The peak, the clipped
     samples and those at full scale are what one report on the whole file gives.
     The rest is close to it, and not the same:
@@ -289,7 +289,7 @@ class Level(Check):
         first, last = (at - offset for at in (part.first, part.last))
 
         def own(y: np.ndarray) -> slice:
-            return slice(*(_until_the_run_ends(y, at, part.sr, top) for at in (first, last)))
+            return slice(*(until_the_run_ends(y, at, part.sr, top) for at in (first, last)))
         cut = own(y)
         if cut.start == cut.stop:
             return None                             # inside one long clipped run
@@ -316,7 +316,7 @@ class Level(Check):
 
     def conclude(self, take: Take, measured: Sequence[Any]) -> Outcome:
         measured = [m for m in measured if m]
-        mean = _whole([m["report"] for m in measured])
+        mean = whole_report([m["report"] for m in measured])
         spectra = [(m["spectrum"], m["frames"]) for m in measured if m["spectrum"] is not None]
         values = {
             "peak_dbfs": mean.peak_dbfs, "rms_dbfs": mean.rms_dbfs,
@@ -325,16 +325,27 @@ class Level(Check):
             "band_edge_hz": float(mean.band_edge_hz), "source_rates": tuple(mean.source_rates),
             "problems": list(mean.problems()),
             "spectrum": _averaged(spectra)}
-        #: the lowest and the highest sample of each channel
-        ends = [(min(p["low"] for p in parts), max(p["high"] for p in parts))
-                for parts in zip(*(m["channels"] for m in measured))]
+        #: of each channel its parts, the lowest and the highest sample, and the report
+        each, full = list(zip(*(m["channels"] for m in measured))), self.settings["every_channel"]
+        ends = [(min(p["low"] for p in parts), max(p["high"] for p in parts)) for parts in each]
+        own = [[p["report"] for p in parts if p["report"]] for parts in each]
+        own = [whole_report(reports) if full and reports else mean for reports in own]
+        if len(each) > 1:
+            values["clipped_by_channel"] = tuple(sum(p["clipped"] for p in parts) for parts in each)
+            values["peak_dbfs_by_channel"] = tuple(_db(max(-low, high)) for low, high in ends)
+            values["rms_dbfs_by_channel"] = tuple(
+                _db(math.sqrt(sum(p["powers"].sum() for p in parts) / take.info.frames))
+                for parts in each)
+            if full:
+                for name, figure in (("full_scale", "full_scale_samples"),
+                                     ("grid_bits", "grid_bits"), ("band_edge_hz", "band_edge_hz")):
+                    values[f"{name}_by_channel"] = tuple(getattr(r, figure) for r in own)
         if all(low == high for low, high in ends):
             return Outcome(values=values)           # the loop says so of the file
         found: List[Finding] = []
         if take.info.frames < BAND_FRAMES:
             found.append(self.found("short", take.info.frames, value=take.info.frames,
                                     threshold=BAND_FRAMES))
-        full = self.settings["every_channel"]
         lengths = _lengths(take.info.frames, take.info.sr)
 
         def weighed(r: kudio.AudioReport, parts: Sequence[Mapping[str, Any]]
@@ -351,16 +362,14 @@ class Level(Check):
             sounds = sum(np.count_nonzero(v >= held - SILENT_UNDER) for v in levels)
             return replace(r, silence_ratio=1 - FRAME * sounds / take.info.duration), held
         channels = []
-        for (low, high), parts in zip(ends, zip(*(m["channels"] for m in measured))):
+        for (low, high), parts, report in zip(ends, each, own):
             frames = sum(p["frames"] for p in parts)
             clipped = sum(p["clipped"] for p in parts)
-            reports = [p["report"] for p in parts if p["report"]]
             # where the first clipped run begins, or the sample that is the most over
             loudest = max(parts, key=lambda p: max(-p["low"], p["high"]))
             at = next((p["at"] for p in parts if p["at"] is not None), loudest["over"])
             channels.append((*weighed(replace(
-                _whole(reports) if full and reports else mean,
-                peak_dbfs=_db(max(-low, high)), clipped_samples=clipped,
+                report, peak_dbfs=_db(max(-low, high)), clipped_samples=clipped,
                 clipped_ratio=clipped / max(frames, 1),
                 dc_offset=sum(p["sum"] for p in parts) / max(frames, 1)), parts), at))
         subtype = take.info.subtype or BY_ENDING.get(Path(take.path).suffix.lower())
@@ -369,7 +378,6 @@ class Level(Check):
         if len(channels) == 1:
             report, loud, at = channels[0]
             return Outcome((*self._told(report, loud, None, at, subtype), *found), values)
-        values["clipped_by_channel"] = tuple(r.clipped_samples for r, _, _ in channels)
         for i, (report, loud, at) in enumerate(channels):
             found += [f for f in self._told(report, loud, i, at, subtype)
                       if full or f.kind in self.EACH_CHANNEL]
@@ -377,7 +385,7 @@ class Level(Check):
         if not full:
             # averaged, channels out of step cancel, and six of 8 bits have the
             # steps between; so the loudest channel of each part speaks for all
-            loudest = _whole([p["report"] for m in measured for p in m["channels"] if p["report"]])
+            loudest = whole_report([p["report"] for m in measured for p in m["channels"] if p["report"]])
             if heard is None:
                 # but one who listens is no silence while another talks
                 loudest = replace(loudest, silence_ratio=min(loudest.silence_ratio,
@@ -965,8 +973,11 @@ class Join(Check):
         "still": Kind("Nothing to go by", UNSURE,
                       "Too short or too quiet to tell whether it carries on from {}."),
         "alone": Kind("Nothing to compare", UNSURE,
-                      "Nothing was compared: no two files that follow each other have names that "
-                      "differ only by the last number or a time."),
+                      "Nothing was compared: no two files that follow each other in one folder "
+                      "have names that differ only by the last number or a time."),
+        "single": Kind("Nothing to compare", UNSURE,
+                       "Nothing to compare it with: no file before or after it in the same folder "
+                       "has a name that differs only by the last number or a time."),
     }
     columns = ("Join",)
 
@@ -975,13 +986,14 @@ class Join(Check):
         self._head = self._tail = np.empty(0, np.float32)
         #: the file before: its take and how it ended
         self._before: Optional[Tuple[Take, np.ndarray]] = None
+        #: the places in the list of the files that go on from the one before
+        self._later: Set[int] = set()
 
     def begin(self, files, halt) -> Optional[Outcome]:
         super().begin(files, halt)
         series = [_series(p) for p in files]
-        if any(a == b for a, b in zip(series, series[1:])):
-            return None
-        return Outcome((self.found("alone"),))
+        self._later = {i for i, (a, b) in enumerate(zip(series, series[1:]), 1) if a == b}
+        return None if self._later else Outcome((self.found("alone"),))
 
     def measure(self, part: Part) -> None:
         y, _ = part.mean()
@@ -993,13 +1005,15 @@ class Join(Check):
     def conclude(self, take: Take, measured: Sequence[Any]) -> Outcome:
         before, self._before = self._before, (take, self._tail)
         path = self.files[take.index - 1] if take.index else ""
-        if not path or Path(path).parent != Path(take.path).parent:
-            return Outcome(done=False)              # the first of its folder
-        outcome = self._joined(take, path, before)
-        if _series(path) == _series(take.path):
-            return outcome
-        # the first of another recording: the table has the figures of the survey
-        return Outcome(values=outcome.values, done=False)
+        values: Mapping[str, Any] = {}
+        if path and Path(path).parent == Path(take.path).parent:
+            outcome = self._joined(take, path, before)
+            if take.index in self._later:
+                return outcome
+            values = outcome.values     # the table has the figures of the survey
+        # the first of a recording: its end is held against the file after it, if there is one
+        found = () if take.index + 1 in self._later else (self.found("single"),)
+        return Outcome(found, values, done=False)
 
     def _joined(self, take: Take, path: str,
                 before: Optional[Tuple[Take, np.ndarray]]) -> Outcome:

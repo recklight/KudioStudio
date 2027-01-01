@@ -329,6 +329,7 @@
 .found-view .form-control .num-wrap input { width: 110px; }
 
 .figure-page { display: flex; flex-direction: column; gap: var(--s3); height: 100%; }
+.figure-page .check { flex: none; }
 .figure-box {
   --columns: none;                      /* results.js knows how long the figures are */
   flex: 1;
@@ -352,6 +353,7 @@
 }
 .figure-line > * { overflow: hidden; padding: 0 10px; white-space: nowrap; text-overflow: ellipsis; }
 .figure-line .num { text-align: right; }
+.figure-line .why { grid-column: 2 / -1; font-family: var(--font-ui); color: var(--hint); }
 /* the name stays when the figures are moved sideways, and the head when they are moved down */
 .figure-line > :first-child { position: sticky; left: 0; z-index: 1; background: var(--list); font-family: var(--font-ui); }
 .figure-head { position: sticky; top: 0; z-index: 2; border-bottom-color: var(--edge); background: var(--surface); }
@@ -359,10 +361,13 @@
 .figure-head > :first-child { background: var(--surface); }
 .figure-head > button:hover { color: var(--text); }
 .figure-line.file { cursor: pointer; }
-.figure-line.file:hover > * { background: var(--hover); }
-.figure-line.picked > *, .figure-line.picked:hover > * { background: var(--primary-soft); }
+/* the line itself too, which goes on to the edge of the box after its last column */
+.figure-line.file:hover, .figure-line.file:hover > * { background: var(--hover); }
+.figure-line.picked, .figure-line.picked > *, .figure-line.picked:hover, .figure-line.picked:hover > * { background: var(--primary-soft); }
 .figure-line.picked > :first-child { box-shadow: inset 3px 0 0 var(--primary); }
 .figure-line .mark { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
+/* under the name of its file, which has the mark in front of it */
+.figure-line.channel > :first-child { padding-left: 30px; color: var(--hint); }
 
 /* ------------------------------------------------------------ the preview */
 

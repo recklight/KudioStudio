@@ -183,9 +183,10 @@ def test_a_long_file_measures_as_it_does_whole(tmp_path, monkeypatch):
     assert [f for f in parts if f.kind in ("clipped", "stuck")] == [
         f for f in whole if f.kind in ("clipped", "stuck")]
     for name in ("peak_dbfs", "clipped", "full_scale", "grid_bits", "clipped_by_channel",
-                 "band_limited", "lines"):
+                 "peak_dbfs_by_channel", "band_limited", "lines"):
         assert close[name] == figures[name], name
     assert close["rms_dbfs"] == pytest.approx(figures["rms_dbfs"], abs=0.01)
+    assert close["rms_dbfs_by_channel"] == pytest.approx(figures["rms_dbfs_by_channel"])
     assert close["strongest_hz"] == pytest.approx(1000, abs=0.5)
     # the bins of the tone; the noise around it is averaged over fewer segments
     tone = slice(1000 * survey.SPECTRUM_SIZE // SR - 2, 1000 * survey.SPECTRUM_SIZE // SR + 3)
@@ -241,6 +242,60 @@ def test_a_dropout_is_the_same_wherever_the_file_is_cut(tmp_path, monkeypatch, l
             ("stuck", 2.5, 4.7)]
     else:
         assert [f.verdict for f in whole if f.kind == "faint"] == [UNSURE] * 2
+
+
+CHEAP = ("clipped", "peak_dbfs", "rms_dbfs")
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_the_figures_of_a_channel_are_those_of_a_file_with_that_one_alone(tmp_path, full):
+    y = noise(3, 4)
+    y[:, 0] = np.clip(40 * y[:, 0], -1, 1)
+    y[:, 1] = kudio.resample(y[::2, 1].astype("f4"), SR // 2, SR)[:len(y)] + 0.1
+    y[:, 2] = np.round(y[:, 2] * 256) / 256
+    y[:, 3] = 0
+    _, values = look(write(tmp_path / "four.wav", y), Level({"every_channel": full}))
+    alone = [look(write(tmp_path / f"{i}.wav", y[:, i]), Level())[1] for i in range(4)]
+    for name in (*CHEAP, *(("full_scale", "grid_bits", "band_edge_hz") if full else ())):
+        assert values.pop(f"{name}_by_channel") == pytest.approx(
+            [v[name] for v in alone], abs=1e-4, nan_ok=True), name
+    # the loudest channel alone has the others without the tick, and a file with one has none
+    assert not [k for v in (values, *alone) for k in v if k.endswith("_by_channel")]
+
+
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("level", [0, 0.25, 1])
+def test_a_file_that_stands_still_has_the_figures_of_each_channel(tmp_path, level, full):
+    """Nothing else is said of it, and which channels it has is still to be seen."""
+    y = np.full((SR, 2), [level, -level / 2])
+    findings, values = look(write(tmp_path / "two.wav", y), Level({"every_channel": full}))
+    assert not [f for f in findings if f.check == "level"]
+    alone = [look(write(tmp_path / f"{i}.wav", y[:, i]), Level())[1] for i in (0, 1)]
+    for name in (*CHEAP, *(("full_scale", "grid_bits", "band_edge_hz") if full else ())):
+        assert values.pop(f"{name}_by_channel") == pytest.approx(
+            [v[name] for v in alone], abs=1e-4, nan_ok=True), name
+    assert not [k for v in (values, *alone) for k in v if k.endswith("_by_channel")]
+
+
+def test_a_long_file_has_the_figures_of_each_channel_as_it_does_whole(tmp_path, monkeypatch):
+    y = noise(8, 4, seed=7)
+    y[:, 0] = np.clip(40 * y[:, 0], -1, 1)
+    y[:, 1] = kudio.resample(y[::2, 1].astype("f4"), SR // 2, SR)[:len(y)]
+    y[:, 2] = np.round(y[:, 2] * 256) / 256
+    y[:, 3] = 0
+    path = write(tmp_path / "four.wav", y)
+    _, whole = look(path, Level({"every_channel": True}))
+    in_parts(monkeypatch)
+    _, parts = look(path, Level({"every_channel": True}))
+    for name in ("clipped", "full_scale", "peak_dbfs", "grid_bits"):
+        name += "_by_channel"
+        assert parts[name] == pytest.approx(whole[name], nan_ok=True), name
+    assert whole["full_scale_by_channel"][0] > SR and whole["grid_bits_by_channel"][2] == 9
+    assert parts["rms_dbfs_by_channel"] == pytest.approx(whole["rms_dbfs_by_channel"])
+    # it is that of the loudest part
+    edges = parts["band_edge_hz_by_channel"]
+    assert edges == pytest.approx(whole["band_edge_hz_by_channel"], abs=30, nan_ok=True)
+    assert edges[1] == pytest.approx(SR / 4, rel=0.05) and math.isnan(edges[0])
 
 
 def test_what_is_wrong_in_one_channel_is_said_of_that_channel(tmp_path):
@@ -1262,7 +1317,7 @@ def test_a_file_is_joined_to_the_one_before_it(tmp_path, monkeypatch):
         ["Begins with samples that a_10.wav ended on."],
         ["Not run, because no sound could be read from the file."],
         ["Comes after a_12.wav, which could not be used, so there was nothing to compare."], [],
-        ["Comes after a_14.wav, which is at another sample rate."], []]
+        ["Comes after a_14.wav, which is at another sample rate."], [SINGLE]]
     lost = done[2][0][0]
     assert (lost.start, lost.other, lost.other_start) == (0, paths[1], 2.0)
     # the end of a long file is put together from its parts
@@ -1298,8 +1353,10 @@ def test_another_recording_in_the_folder_is_not_one_that_goes_on(tmp_path):
     assert [f.text for f in done.about["join"].findings] == [ALONE]
 
 
-ALONE = ("Nothing was compared: no two files that follow each other have names that differ only by "
-         "the last number or a time.")
+ALONE = ("Nothing was compared: no two files that follow each other in one folder have names that "
+         "differ only by the last number or a time.")
+SINGLE = ("Nothing to compare it with: no file before or after it in the same folder has a name that "
+          "differs only by the last number or a time.")
 
 
 @pytest.mark.parametrize("names, compared", [
@@ -1326,6 +1383,9 @@ def test_which_files_are_one_recording(tmp_path, names, compared):
     done = run_checks(paths, [Join()])
     assert [c.outcomes["join"].done for c in done.files] == [bool(c) for c in compared]
     assert [c.verdict() for c in done.files] == [LOOK if c else NOT_CHECKED for c in compared]
+    # the first of a recording is held against the one after it, and says nothing of itself
+    alone = [not any(compared[i:i + 2]) for i in range(len(paths))]
+    assert ["single" in {f.kind for f in c.findings} for c in done.files] == alone
     assert [f.text for o in done.about.values() for f in o.findings] == (
         [] if any(compared) else [ALONE])
 
@@ -1390,6 +1450,19 @@ def test_files_with_no_neighbours_are_not_said_to_join(tmp_path):
     done = run_checks(paths, [Join()])
     assert not done.about
     assert [c.verdict() for c in done.files] == [NOT_CHECKED, NOT_CHECKED, LOOK]
+
+
+def test_a_file_with_nothing_to_hold_it_against_does_not_pass(tmp_path):
+    """Not with what the other checks say of it alone. A recording in two files is held
+    together in one place, and that is both of them."""
+    paths = cut(tmp_path, smooth(3), "take_1.wav", "take_2.wav")
+    paths.append(write(tmp_path / "z.wav", noise(1)))
+    done = run_checks(paths, [Tones(), Join()])
+    assert [c.verdict() for c in done.files] == [PASS, PASS, UNSURE]
+    assert [f.text for f in done.files[2].findings] == [SINGLE]
+    # and what is wrong with it goes first
+    sf.write(paths[2], np.zeros(SR), SR)
+    assert run_checks(paths, [Tones(), Join()]).files[2].verdict() == "unusable"
 
 
 def test_files_go_by_the_numbers_in_their_names():
@@ -1472,7 +1545,7 @@ def test_after_a_stop_the_neighbours_that_were_read_have_been_compared(tmp_path,
     assert done.stopped and len(done.files) == 2 and done.undone == ["Repeated passages"]
     assert [f.text for o in done.about.values() for f in o.findings] == about
     assert [f.text for f in done.files[1].findings] == [
-        ("Stopped" if about else "Nothing found, but stopped")
+        *([SINGLE] if about else []), ("Stopped" if about else "Nothing found, but stopped")
         + " before this was done: Repeated passages."]
 
 

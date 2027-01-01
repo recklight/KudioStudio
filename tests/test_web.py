@@ -12,6 +12,7 @@ import socket
 import sys
 import threading
 import time
+import tracemalloc
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -239,6 +240,24 @@ def test_gain_is_applied_and_clipped(quiet, monkeypatch):
     assert got[0].max() == 1.0
 
 
+def test_a_clip_is_played_as_it_is_where_nothing_has_to_change(monkeypatch):
+    """A copy of half an hour is 256 MB. The samples are the session's own, so what does
+    have to be clipped is clipped in another array."""
+    got = []
+    monkeypatch.setattr(kudio, "play_audio", lambda y, rate=None: got.append(y))
+    fine = np.array([-1, 0.5, 1], np.float32)
+    hot = np.array([-1.5, 0.5, 1.25, np.nan], np.float32)
+    player = Player()
+    for y, gain in ((fine, 0.0), (hot, 0.0), (fine, 6.0)):
+        before = y.copy()
+        player.play(y, 1000, gain_db=gain)
+        player.stop()
+        assert np.array_equal(y, before, equal_nan=True)
+    assert np.shares_memory(got[0], fine)
+    assert np.array_equal(got[1], np.array([-1, 0.5, 1, np.nan], np.float32), equal_nan=True)
+    assert np.allclose(got[2], [-1, 0.5 * 10 ** 0.3, 1])
+
+
 # -------------------------------------------------------------------- studio
 
 def test_the_first_state_showing_new_audio_has_a_new_version(studio, tone):
@@ -345,6 +364,21 @@ def test_levels_are_measured_once_per_version(studio, tone):
     assert studio.call("levels") is first
     # one second is shorter than the short-term window: no curve, not a bad one
     assert first["curve"] is None and first["short_term_s"] == kudio.SHORT_TERM
+
+
+@pytest.mark.parametrize("language, said", [
+    ("en", "There was not enough memory for this."), ("zh_TW", "記憶體不夠，這一步沒有做完。")])
+def test_the_page_hears_that_there_was_no_memory(server, studio, tone, monkeypatch, language, said):
+    _post(server, "set_language", {"args": [language]})
+    _post(server, "open_files", {"args": [[str(tone)]]})
+
+    def none_left(*args):
+        raise MemoryError("Unable to allocate 513. MiB for an array with shape (67200000,)")
+    monkeypatch.setattr("kudiostudio.web.studio.measure", none_left)
+    monkeypatch.setattr(analysis, "image", none_left)
+    assert _post(server, "levels")[1] == {"ok": False, "error": said}
+    response, body = _get(server, "/data/image?t0=0&t1=1", {"X-Kudio-Token": server.token})
+    assert response.status == 422 and json.loads(body)["error"] == said
 
 
 def test_the_loudness_curve_comes_with_the_levels(studio, tmp_path):
@@ -823,6 +857,100 @@ def test_an_image_too_large_to_hold_is_refused_with_what_to_change():
     y = np.zeros(192000 * 60, np.float32)
     with pytest.raises(ValueError, match="raise hop_length or lower n_fft"):
         analysis.image(y, 192000, analysis.Settings(n_fft=65536, hop_length=64))
+
+
+def test_a_frame_that_is_long_for_its_hop_is_refused_as_well():
+    """3.8 seconds at 32 kHz: all of it would be one part, and that 2 GB."""
+    settings = analysis.Settings(n_fft=65536, hop_length=16)
+    with pytest.raises(ValueError, match="raise hop_length or lower n_fft"):
+        analysis.image(np.zeros(121_600, np.float32), 32000, settings)
+
+
+def test_five_minutes_at_48_khz_are_worked_out_in_one_go(monkeypatch):
+    """In parts that takes three times as long."""
+    calls = []
+    monkeypatch.setattr(analysis, "_whole_image", lambda y, *a: calls.append(len(y)) or np.zeros((2, 2)))
+    monkeypatch.setattr(analysis, "_long_image", lambda *a: pytest.fail("in parts"))
+    analysis.image(np.zeros(48000 * 300, np.float32), 48000, analysis.Settings())
+    assert calls == [48000 * 300]
+
+
+SLICES = ((0.0, 99.0, 300, 100, False), (0.0, 99.0, 300, 100, True), (0.7, 2.05, 5000, 4000, False))
+
+
+@pytest.mark.parametrize("sound", ["steady", "pauses", "rising", "silent", "quiet"])
+@pytest.mark.parametrize("settings", [
+    dict(), dict(n_fft=1023, hop_length=100), dict(n_fft=4096, hop_length=300), dict(mode="mel"),
+    dict(mode="mfcc"), dict(mode="mfcc", n_mfcc=13, n_fft=2048, hop_length=512)], ids=str)
+def test_a_long_clip_is_drawn_as_it_is_whole(monkeypatch, settings, sound):
+    """Worked out in parts and kept in bytes, on the scale that all of it has together."""
+    sr, n = 8000, 8000 * 6 + 77
+    y = 0.05 * np.random.default_rng(0).standard_normal(n) + 0.2 * np.sin(np.arange(n) / 5)
+    y = {"steady": y, "pauses": y * (np.arange(n) % 9000 < 3000), "silent": 0 * y,
+         "quiet": 2e-5 * y, "rising": y * np.linspace(0, 1, n) ** 4}[sound].astype(np.float32)
+    settings = analysis.Settings(**settings)
+    whole = analysis.image(y, sr, settings)
+    monkeypatch.setattr(analysis, "WHOLE_VALUES", 9_000)
+    monkeypatch.setattr(analysis, "PART_VALUES", 9_000)
+    long = analysis.image(y, sr, settings)
+    assert whole.data.dtype == np.float32 and long.data.dtype == np.uint8
+    assert whole.data.shape == long.data.shape
+    # BLAS rounds the last bit of a mel band by what is in the same call
+    exact = settings.mode == "stft"
+    assert long.levels == (whole.levels if exact else pytest.approx(whole.levels, abs=1e-4))
+    for t0, t1, columns, rows, log in SLICES:
+        a, b = (analysis.image_slice(i, t0, t1, columns, rows, log=log) for i in (whole, long))
+        assert (a.t0, a.t1, a.y0, a.y1, a.log) == (b.t0, b.t1, b.y0, b.y1, b.log)
+        off = np.abs(a.pixels.astype(int) - b.pixels)
+        assert off.max() <= (0 if exact else 1) and np.count_nonzero(off) <= off.size / 1000
+
+
+def test_a_long_clip_with_broken_samples_says_how_many(monkeypatch):
+    y = np.zeros(8000 * 6, np.float32)
+    y[[100, 200, -100]] = np.nan
+    monkeypatch.setattr(analysis, "WHOLE_VALUES", 9_000)
+    with pytest.raises(kudio.FeatureError, match="got 3 sample"):
+        analysis.image(y, 8000, analysis.Settings())
+
+
+def test_a_long_clip_is_never_in_memory_as_a_whole_spectrum(monkeypatch):
+    monkeypatch.setattr(analysis, "WHOLE_VALUES", 4_000_000)
+    y = 0.1 * np.random.default_rng(0).standard_normal(16000 * 300).astype(np.float32)
+    analysis.image(y[:16000], 16000, analysis.Settings())       # what scipy keeps from then on
+    tracemalloc.start()
+    try:
+        img = analysis.image(y, 16000, analysis.Settings())
+        kept, high = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert img.data.shape == (18751, 257)
+    # the complex64 spectrum of all of it is eight times the size
+    assert kept < 1.1 * img.data.size and high < 8 * img.data.size + (30 << 20)
+
+
+def test_an_edit_of_a_long_clip_keeps_the_colour_scale(studio, tone, monkeypatch):
+    monkeypatch.setattr(analysis, "WHOLE_VALUES", 5_000)
+    studio.call("open_files", [[str(tone)]])
+    first = studio.image()[0]
+    s = studio.session
+    s.set_audio(s.y * 0.01, s.sr, undo_label="40 dB down", keep_original=True)
+    second = studio.image()[0]
+    assert first.data.dtype == second.data.dtype == np.uint8
+    assert second.levels == first.levels and second.data.mean() < 0.5 * first.data.mean()
+
+
+def test_settings_that_are_refused_do_not_cost_the_colour_scale(studio, tone, monkeypatch):
+    studio.call("open_files", [[str(tone)]])
+    first = studio.image()[0].levels
+    s = studio.session
+    s.set_audio(s.y * 0.01, s.sr, undo_label="40 dB down", keep_original=True)
+    with monkeypatch.context() as m:
+        m.setattr(analysis, "MAX_IMAGE_VALUES", 1000)
+        studio.call("set_analysis", kwargs={"n_fft": 4096})
+        with pytest.raises(ValueError, match="too large to hold"):
+            studio.image()
+    studio.call("set_analysis", kwargs={"n_fft": 512})
+    assert studio.image()[0].levels == first
 
 
 def test_a_log_axis_spaces_the_rows_evenly_in_log_frequency():

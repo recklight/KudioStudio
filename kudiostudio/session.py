@@ -15,6 +15,7 @@ import ast
 import hashlib
 import itertools
 import logging
+import math
 import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -30,8 +31,8 @@ from kudiostudio.events import Signal
 
 log = logging.getLogger(__name__)
 
-#: Undo steps kept unless Settings says otherwise. Each is a copy of the
-#: clip, so for long takes more costs memory quickly.
+#: Undo steps kept unless Settings says otherwise. Each is a clip of its own,
+#: so for long takes more costs memory quickly.
 UNDO_DEPTH = 20
 
 #: Milliseconds of crossfade at every splice. A hard cut leaves a step in the
@@ -224,6 +225,59 @@ def _header(path) -> Tuple[Optional[str], int]:
         return None, 1
 
 
+#: what the plots and the Levels box take on top of a clip: 55 bytes for every sample, which
+#: is 14 times its own size, and for a long one no more than so many
+SIZES_TO_WORK, ROOM_TO_WORK = 14, 400 << 20
+#: Opus at 6 kbps in stereo has 128 samples in a byte, and only a FLAC of silence has more
+MOST_IN_A_BYTE = 200
+#: what a byte of a file is taken for that does not say how long it is, as a FLAC that was
+#: written to a pipe: more than any sound in FLAC has
+MANY_IN_A_BYTE = 4
+
+
+def _room() -> float:
+    """How many bytes there are to be had. Windows says no to a program that asks for more
+    than that; Linux says yes, and ends it once it fills them."""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            there = dict(line.split(":", 1) for line in f)
+        return 1024.0 * sum(int(there[k].split()[0]) for k in ("MemAvailable", "SwapFree"))
+    except (OSError, KeyError, ValueError):
+        return math.inf
+
+
+def _read(path: Path, sr: Optional[int], mono: bool) -> Tuple[np.ndarray, int]:
+    """What `kudio.file_load` gives, sample for sample. The channels are averaged a minute at
+    a time: a long take in stereo would need three times the room of what is kept of it.
+
+    :raises MemoryError: before anything is read, when there is no room for it."""
+    try:
+        info = sf.info(str(path))
+        # a damaged header can have a billion of them, and one without a length has 2 ** 63 - 1
+        frames = min(info.frames, os.path.getsize(path) // info.channels * (
+            MOST_IN_A_BYTE if info.frames < 2 ** 62 else MANY_IN_A_BYTE))
+    except (OSError, RuntimeError, TypeError):      # file_load says why, or has it from ffmpeg
+        return kudio.file_load(path, sr=sr, mono=mono)
+    needed = 4 * frames * (1 if mono else info.channels)
+    needed += min(SIZES_TO_WORK * needed, ROOM_TO_WORK)
+    if needed > _room():
+        raise MemoryError(f"opening it takes {needed >> 20} MB")
+    if sr is None and mono and info.channels > 1:
+        # in the one array that is kept: to put the parts together at the end takes another
+        y, n, over = np.empty(frames if frames == info.frames else 0, np.float32), 0, []
+        for block in kudio.file_blocks(path):
+            part = block.own.mean(axis=1)
+            if n + len(part) > len(y):          # there is more than the header says
+                y = y[:n]
+                over.append(part)
+            else:
+                y[n:n + len(part)] = part
+                n += len(part)
+        if n or over:
+            return y if n == len(y) and not over else np.concatenate((y[:n], *over)), info.samplerate
+    return kudio.file_load(path, sr=sr, mono=mono)
+
+
 #: The function the script checks its sources with -- `file_digest`, written
 #: out, since a script has to run where KudioStudio is not installed.
 _DIGEST_CALL = "sha256("
@@ -400,9 +454,9 @@ class AudioSession:
     def load_file(self, path, sr: Optional[int] = None, mono: bool = True) -> None:
         """Load *path* through :func:`kudio.file_load` and make it current."""
         path = Path(path)
-        y, rate = kudio.file_load(path, sr=sr, mono=mono)
+        y, rate = _read(path, sr, mono)
         self._path = path
-        self._original = (np.array(y, copy=True), int(rate))
+        self._original = (y, int(rate))
         self._undo.clear()
         self._redo.clear()
         self._history.clear()
@@ -455,7 +509,9 @@ class AudioSession:
         if undo_label and self.has_audio:
             self._push_undo(undo_label, self._stored_as(code, y))
         if not keep_original:
-            self._original = (np.array(y, copy=True), int(sr))
+            # a copy, as whoever recorded it may go on to use the same array
+            y = np.array(y, dtype=np.float32)
+            self._original = (y, int(sr))
             self._undo.clear()
             self._redo.clear()
             self._history.clear()
@@ -486,8 +542,8 @@ class AudioSession:
     # ----------------------------------------------------------------- undo
 
     def _now(self, label: str) -> _Moment:
-        return (np.array(self._y, copy=True), self._sr, label, self._markers,
-                tuple(self._history))
+        # not a copy: an edit puts another array in its place and writes into none
+        return self._y, self._sr, label, self._markers, tuple(self._history)
 
     def _go_to(self, point: _Moment) -> None:
         y, sr, _, markers, steps = point
@@ -555,7 +611,7 @@ class AudioSession:
         self._undo.append(self._now("revert to original"))
         del self._undo[:-self._undo_depth]
         self._redo.clear()
-        self._go_to((np.array(y, copy=True), sr, "", (), ()))
+        self._go_to((y, sr, "", (), ()))
         self.message.emit("Reverted to the original audio. Undo brings the edits back.")
         return True
 
@@ -586,6 +642,8 @@ class AudioSession:
         if self._original is None or not self.has_audio:
             return False
         y0, sr0 = self._original
+        if y0 is self._y:
+            return False
         if sr0 != self._sr or len(y0) != len(self._y):
             return True
         return not np.array_equal(y0, self._y)

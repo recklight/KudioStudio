@@ -77,6 +77,12 @@ export function lasting(seconds) {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
+/** How many checks of a run could not run at all, in words, or "". */
+export function idle({ about }) {
+  const n = about.filter((finding) => finding.kind === "missing").length;
+  return n > 1 ? `${n} checks not run` : n ? "1 check not run" : "";
+}
+
 /** *name* in two parts, so that a long path is cut off before the folder's own name. */
 const parted = (name) => {
   const [, before, own] = /^(.*?)([\\/]?[^\\/]*[\\/]?)$/s.exec(name);
@@ -88,7 +94,8 @@ const parted = (name) => {
 const same = (a, b) => Boolean(a && b) && a.path === b.path && a.finding === b.finding;
 
 const fileLine = (row) => ({ kind: "file", row, path: row.path, finding: row.finding,
-                             name: row.name, text: row.text, detail: row.detail });
+                             name: row.name, text: row.text, detail: row.detail,
+                             cells: row.cells });
 
 /** How many characters of a fixed width *text* takes: a Chinese one is as wide as two. */
 const wide = (text) => [...text].reduce((n, c) => n + (c > "\u2e80" ? 2 : 1), 0);
@@ -123,7 +130,7 @@ export class Results {
     this.more = new Map();       // path -> all that was found in that file, while it is open
     this.columns = [];           // of the table, by the checks that ran
     this.view = "list";          // or one of VIEWS
-    this.table = null;           // { which, column, descending, lines, box, ... }
+    this.table = null;           // { which, column, descending, channels, lines, box, ... }
     this.files = () => [];       // the paths of what the spectra or the timeline are made of
     this.timer = null;
     this.asked = this.filled = 0;
@@ -155,7 +162,8 @@ export class Results {
     this.picked = this.saved = null;
     this.memory.heard = new Map();       // path -> the findings that were listened to
     // what these were narrowed or compared to may not be in this run
-    this.table = { which: "all", column: "", descending: null, lines: [] };
+    this.table = { which: "all", column: "", descending: null,
+                   channels: this.table?.channels ?? false, lines: [] };
     this.memory.reference = "";
     $("excerpt-edit").disabled = true;
     this.excerpt.clear();
@@ -209,7 +217,9 @@ export class Results {
     where.title = where.textContent;
     const facts = el("span", "", joined([
       files === 1 ? "1 file checked" : `${files} files checked`,
-      checks === 1 ? "1 check" : `${checks} checks`, `took ${lasting(seconds)}`]));
+      checks === 1 ? "1 check" : `${checks} checks`,
+      idle(this.info.result),
+      `took ${lasting(seconds)}`]));
     if (stopped) {
       facts.append(t("; "), el("span", "caution", !undone.length ? t("stopped before the end")
         : put("stopped before the end, not finished: {}", undone.map(t).join(t(", ")))));
@@ -299,17 +309,22 @@ export class Results {
 
   /** The figures of each file, to be sorted and narrowed down. */
   async tablePage() {
-    const { which, column, descending } = this.table;
-    let got = await this.ask("survey.rows", [which, column, descending]);
-    // no file has that verdict any more, since a finding counts otherwise now
-    if (got && !got.filters.some((filter) => filter.which === which)) {
-      got = await this.ask("survey.rows", ["all", column, descending]);
+    const { which, column, descending, channels } = this.table;
+    let got = await this.ask("survey.rows", [which, column, descending, channels]);
+    // no file has that verdict any more, since a finding counts otherwise now; or none was
+    // checked at all, and the first filter is of those
+    if (got?.filters.length && !got.filters.some((filter) => filter.which === which)) {
+      got = await this.ask("survey.rows", [got.filters[0].which, column, descending, channels]);
     }
     if (!got) return null;
     const { columns, rows, filters } = got;
+    // the channels of a file are under it, wherever it is
+    const lines = rows.flatMap((row) => [fileLine(row), ...(row.each ?? []).map(
+      ([, ...cells], i) => ({ kind: "channel", row,
+                              cells: [channelName(i, row.channels), ...cells] }))]);
     const text = (cell, i) => (WORDS.includes(columns[i]) ? t(cell) : cell);
     const widths = columns.map((name, i) => {
-      const cells = rows.map((row) => row.cells[i]);
+      const cells = lines.map((line) => line.cells[i]);
       const said = WORDS.includes(name) ? [...new Set(cells)].map((cell) => t(cell)) : cells;
       const most = said.reduce((n, cell) => Math.max(n, wide(cell)), wide(t(name)) + 2);
       // the name has its mark in front of it
@@ -335,25 +350,59 @@ export class Results {
     box.style.setProperty("--columns", widths.join(" "));
     box.addEventListener("scroll", () => this.draw());
     const page = el("div", "figure-page");
+    let each = null;
     page.append(bar);
     const averaged = AVERAGED.filter((name) => columns.includes(name)).map((name) => t(name));
     if (averaged.length && rows.some((row) => row.channels > 1)) {
-      page.append(el("p", "hint", put(columns.includes("Clipped")
+      const level = columns.includes("Clipped");
+      const about = el("div", "bar");
+      about.append(el("p", "hint", put(level
         ? "In a file with more than one channel, these are of the average of the channels: {}. Clipped counts every channel."
         : "In a file with more than one channel, measured on the average of the channels: {}.", averaged.join(t(", ")))));
+      if (level) {                              // the one check that measures each of them
+        each = ui.check("Each channel on a line of its own", {
+          checked: channels, onChange: (on) => this.apart(on) });
+        each.title = t("What was measured on the average alone is blank. With Every channel in full ticked there is more of each.");
+        about.append(each);
+      }
+      page.append(about);
     }
     page.append(box);
-    return { page, table: { which: got.which, lines: rows.map(fileLine), head, text, box } };
+    return { page, table: { which: got.which, lines, head, text, box, each } };
   }
 
-  figures(line) {
-    const { cells, verdict } = line.row;
-    const node = el("div", "figure-line file");
-    node.append(...cells.map((cell, i) => el("span", i ? "num" : "", this.table.text(cell, i))));
-    node.children[0].prepend(mark(verdict));
-    node.children[0].title = `${cells[0]}\n${t(this.info.verdicts[verdict])}`;
-    node.classList.toggle("picked", line.path === this.picked?.path);
-    node.addEventListener("click", (e) => this.pick(line, e));
+  /** Give every channel a line of its own, or no longer. The file that is picked stays where
+   *  it was, or the one at the top when that is out of view. */
+  async apart(on) {
+    const { table } = this;
+    const at = (path) => ROW * table.lines.findIndex(
+      (line) => line.kind === "file" && line.path === path);
+    let path = this.picked?.path;
+    let under = at(path) - table.box.scrollTop;
+    if (under < 0 || under + 2 * ROW > table.box.clientHeight) {        // the head is a line too
+      ({ path } = table.lines[Math.floor(table.box.scrollTop / ROW)].row);
+      under = 0;
+    }
+    table.channels = on;
+    await this.fill();
+    table.box.scrollTop = at(path) - under;
+    this.draw();
+    // the box that was ticked is another one now, and Space would play
+    if (document.activeElement === document.body) table.each?.input.focus();
+  }
+
+  figures({ kind, row, cells }) {
+    const { verdict, text } = row;
+    const node = el("div", `figure-line file ${kind}`);
+    const [name, ...figures] = cells;
+    const why = el("span", "why", t(text));
+    why.title = why.textContent;                // the columns can be few, and it is cut off
+    node.append(el("span", "", name), ...(verdict === "not checked" ? [why]
+      : figures.map((cell, i) => el("span", "num", this.table.text(cell, i + 1)))));
+    if (kind === "file") node.children[0].prepend(mark(verdict));
+    node.children[0].title = `${row.name}\n${kind === "file" ? t(this.info.verdicts[verdict]) : name}`;
+    node.classList.toggle("picked", row.path === this.picked?.path);
+    node.addEventListener("click", (e) => this.pick(fileLine(row), e));
     return node;
   }
 
@@ -454,7 +503,7 @@ export class Results {
     const badge = el("div", "found-verdict");
     badge.append(mark(verdict), el("span", "", t(this.info.verdicts[verdict])));
     // a line about no one file says so, where the others have the name of theirs
-    const name = about ? t("Not about any one file") : line.name;
+    const name = about ? this.subject(about) : line.name;
     const top = el("div", "found-name");
     const file = el("span", "found-file", name);
     file.title = name;
@@ -480,6 +529,14 @@ export class Results {
     node.classList.toggle("picked", picked);
     node.addEventListener("click", (e) => this.pick(line, e));
     return node;
+  }
+
+  /** What *finding* is about, which is no one file: a check that has no answer for any of them,
+   *  by its name. */
+  subject({ check, kind }) {
+    const { title } = this.info.checks.find((c) => c.code === check);
+    return kind === "missing" ? put("Not run: {}", t(title))
+      : ["failed", "alone"].includes(kind) ? t(title) : t("Not about any one file");
   }
 
   moreButton(row) {
@@ -585,10 +642,14 @@ export class Results {
     do at += way; while (lines[at] && !lines[at].path);
     const line = lines[at];
     if (!line) return;
+    let last = at;                              // with its channels, or as many as there is room for
+    while (lines[last + 1]?.kind === "channel") last += 1;
     const top = at * height;
-    const end = top + height + head;
+    const end = (last + 1) * height + head;
     if (top < box.scrollTop) box.scrollTop = top;
-    else if (end > box.scrollTop + box.clientHeight) box.scrollTop = end - box.clientHeight;
+    else if (end > box.scrollTop + box.clientHeight) {
+      box.scrollTop = Math.min(top, end - box.clientHeight);
+    }
     this.mark(line);
     clearTimeout(this.timer);
     if (!held) { this.show(line); return; }

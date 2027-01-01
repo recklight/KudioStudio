@@ -188,7 +188,7 @@ The helpers a panel gets from `WebPanel`:
 
 | Helper | What it does |
 |---|---|
-| `self.session` | the clip: `y`, `sr`, `selection()` in seconds or `None`, `selected_audio()`, the selection or the whole clip |
+| `self.session` | the clip: `y`, `sr`, `selection()` in seconds or `None`, `selected_audio()`, the selection or the whole clip. Do not write into either array, copy it first: undo and the original are the same one |
 | `self.report(text)` | a line in the status bar, translated on the way |
 | `self.require_audio()` | False, with `Load an audio file first.` in the status bar, when nothing is open |
 | `self.publish(**data)` | an event for this panel's page module, which its `event` hook receives |

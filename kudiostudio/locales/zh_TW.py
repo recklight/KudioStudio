@@ -2155,8 +2155,16 @@ MESSAGES = {
         '樣本損壞',
     'Samples that are not numbers (NaN or infinite): {}.':
         '有 {} 個樣本不是數字（NaN 或無限大）。',
+    'Not run: {}':
+        '沒有做：{}',
+    '1 check not run':
+        '1 項沒有做',
+    '{} checks not run':
+        '{} 項沒有做',
     'This check ended in an error.':
         '這項檢查出錯了，沒有結果。',
+    'There was not enough memory for this.':
+        '記憶體不夠，這一步沒有做完。',
     'There was not enough memory for this check.':
         '記憶體不夠，這項檢查沒有做完。',
     'Not run, because some samples are not numbers.':
@@ -2372,9 +2380,11 @@ MESSAGES = {
     'Too short or too quiet to tell whether it carries on from {}.':
         '太短或太安靜，看不出和 {} 接不接得起來。',
     'Nothing to compare':
-        '沒有可以比的檔',
-    'Nothing was compared: no two files that follow each other have names that differ only by the last number or a time.':
-        '什麼都沒比：前後相鄰的檔，名字沒有只差最後一個數字或時間的。',
+        '沒得比',
+    'Nothing was compared: no two files that follow each other in one folder have names that differ only by the last number or a time.':
+        '什麼都沒比：同一個資料夾裡前後相鄰的檔，名字沒有只差最後一個數字或時間的。',
+    'Nothing to compare it with: no file before or after it in the same folder has a name that differs only by the last number or a time.':
+        '沒得比：同一個資料夾裡，前後沒有檔名只差最後一個數字或時間的檔。',
     'Repeated passages':
         '重複的片段',
     'What is there twice: a file that is a copy of another, or a passage that is also in another file or comes back in the same one, because it was pasted in or written again. A copy of a whole file is found however short it is, and a passage when it is at least as long as set here. A copy that was made louder or quieter, resampled, or saved as MP3 is not found, nor a passage that repeats in only some of the channels. In a recording so quiet that most samples are zero, passages are missed.':
@@ -2737,6 +2747,12 @@ MESSAGES = {
         '{} 項檢測',
     'took {}':
         '花了 {}',
+    'Stopped, so the files that were ticked were not saved.':
+        '停止了，勾選的檔沒有存。',
+    'Stopped before the first file, so there are no results.':
+        '第一支檔還沒檢查就停止了，沒有結果。',
+    'Stopped before the first file, so there are no results and nothing was saved.':
+        '第一支檔還沒檢查就停止了，沒有結果，也沒有存檔。',
     'stopped before the end':
         '中途停止',
     'stopped before the end, not finished: {}':
@@ -2791,6 +2807,10 @@ MESSAGES = {
         '不只一個聲道的檔，這是各聲道平均後的數值：{}。',
     'In a file with more than one channel, these are of the average of the channels: {}. Clipped counts every channel.':
         '不只一個聲道的檔，這幾欄是各聲道平均後的數值：{}。「削波」每個聲道都看，加在一起算。',
+    'Each channel on a line of its own':
+        '各聲道分開列',
+    'What was measured on the average alone is blank. With Every channel in full ticked there is more of each.':
+        '只看各聲道平均的數值，聲道那幾列是空的。檢測時勾「每個聲道都細看」，每個聲道會多幾個數值。',
     '1 more place':
         '另外 1 處',
     '{} more places':

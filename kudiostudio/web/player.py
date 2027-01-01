@@ -83,10 +83,12 @@ class Player:
         if y is None or sr <= 0 or len(y) == 0:
             return None
         self.stop()
+        # of a long clip a copy is hundreds of megabytes, and played as it is it needs none
         out = np.asarray(y, dtype=np.float32)
         if gain_db:
             out = out * float(10 ** (gain_db / 20.0))
-        out = np.clip(out, -1.0, 1.0)
+        if not (out.min() >= -1.0 and out.max() <= 1.0):
+            out = np.clip(out, -1.0, 1.0, out=out if gain_db else None)
         playback = Playback(float(t0), float(t0) + len(out) / float(sr),
                             time.monotonic())
         with self._lock:

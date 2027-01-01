@@ -173,7 +173,7 @@ numpy 純量、numpy 陣列與 `Path` 會在途中轉換。指令拋出例外時
 
 | 輔助功能 | 作用 |
 |---|---|
-| `self.session` | 目前的音訊：`y`、`sr`、以秒為單位的 `selection()`（沒有選取時是 `None`），以及 `selected_audio()`，即選取範圍或整段音訊 |
+| `self.session` | 目前的音訊：`y`、`sr`、以秒為單位的 `selection()`（沒有選取時是 `None`），以及 `selected_audio()`，即選取範圍或整段音訊。這兩個陣列都不要直接寫，要改先複製：復原和原始音檔用的是同一份 |
 | `self.report(text)` | 狀態列上的一行，途中會翻譯 |
 | `self.require_audio()` | 沒有開啟任何音訊時回傳 False，並在狀態列顯示「請先載入音訊檔。」 |
 | `self.publish(**data)` | 送給這個面板的頁面模組的事件，由它的 `event` hook 接收 |

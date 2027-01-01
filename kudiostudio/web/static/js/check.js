@@ -9,7 +9,7 @@ import { showContextMenu } from "./contextmenu.js";
 import { ask, choosePath, confirm, confirmReplace } from "./dialogs.js";
 import { baseName } from "./format.js";
 import { put, t } from "./i18n.js";
-import { Results, el, filled, icon, joined, lasting, mark } from "./results.js";
+import { Results, el, filled, icon, idle, joined, lasting, mark } from "./results.js";
 import * as ui from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
@@ -49,7 +49,7 @@ export class CheckPage {
     this.job = null;             // "run" or "save", from the click until the end is told
     this.listing = null;         // { name, line } while what was chosen is listed
     this.progress = null;        // how far the job is, as the last event has it
-    this.running = {};           // when the run began, and whether it did so on this page
+    this.running = {};           // when the run began
     this.clock = null;           // moves the times on between two events
     this.sided = null;           // the check that the side is of
     this.choices = 0;
@@ -57,6 +57,7 @@ export class CheckPage {
     this.unplaced = [];          // names that were dropped, and are nowhere to be found
     this.unsettled = new Map();  // code -> what asks at once what it lacks, as it is set now
     this.again = false;          // whether it was filled in by the run before
+    this.told = 0;               // the number of the last run whose end is on the page
     this.results = new Results(ctx, {
       mayOpenOver: shell.mayOpenOver,
       saveIn: (folder, outputs) => this.saveIn(folder, outputs),
@@ -92,12 +93,36 @@ export class CheckPage {
       this.again = JSON.stringify(info.setup) !== JSON.stringify(info.standard);
       if (info.notes.length) this.notes = { lines: info.notes, warn: true };
     }
+    if (info.run) {              // it was begun on a page that is gone
+      const { outputs, save_to: saveTo, verdicts } = info.run;
+      Object.assign(this.memory, { outputs, saveTo, verdicts: { ...verdicts } });
+    }
     this.results.excerpt.n = info.n;
     this.results.excerpt.loadColormap();
-    if (info.result) { this.view = "results"; this.results.load(info); }
-    else if (info.busy) this.view = "run";
+    this.adopt();
+    if (info.run) {
+      if (!info.busy) this.finished();          // while there was no page
+    } else if (info.result) { this.view = "results"; this.results.load(info); }
     this.draw();
     await this.lacks([...this.checks.keys()]);
+  }
+
+  /** Go on with the job that is on, where it was not begun on this page: the window was
+   *  loaded again in the middle of it, or there are two. */
+  adopt() {
+    const { info: { busy, run } } = this;
+    this.job = !busy ? null : run ? "run" : "save";
+    if (!run || !busy) return;
+    this.view = "run";
+    this.progress = run.progress?.total ? run.progress : null;      // none is left as it ends
+    this.time(run.been);
+  }
+
+  /** A run is on, since *been* seconds ago, or null while its files are listed. */
+  time(been = null) {
+    this.running = been === null ? {} : { began: performance.now() - 1000 * been };
+    clearInterval(this.clock);
+    this.clock = setInterval(() => this.drawProgress(), 1000);
   }
 
   leave() { this.results.leave(); }
@@ -119,23 +144,36 @@ export class CheckPage {
   }
 
   event(e) {
-    if (e.type !== "panel" || e.panel !== "survey" || !this.info) return;
+    if (e.type !== "panel" || e.panel !== "survey") return;
+    if (!this.info) {
+      if (e.info?.busy) this.open();
+      return;
+    }
     if (e.progress) {
       // a folder can be listed while the one before it is still being checked
       if (this.listing && !e.progress.total) this.listing.done = e.progress.done;
       else this.progress = e.progress;
       this.drawProgress();
     }
-    if (!e.info || e.info.busy) return;
-    // this page may have been opened in the middle of one
-    const ran = !e.saved && (this.job ?? (this.info.busy && "run")) === "run";
+    if (!e.info) return;
+    if (e.info.busy) {
+      this.info = { ...this.info, ...e.info };
+      if (!this.job) { this.adopt(); this.draw(); }
+      return;
+    }
+    const over = e.info.run;
+    if (over && over.number === this.told) return;              // open() was told of it
     this.job = this.progress = null;
     clearInterval(this.clock);
     // with results to show, the page of the run stays until they are there
-    if (ran && e.info.result) this.info = { ...this.info, ...e.info };
+    if (over) this.info = { ...this.info, ...e.info };
     else this.show(e.info);
-    if (e.saved) { this.results.saved = e.saved; this.results.head(); }
-    if (ran && e.info.result) this.finished();
+    if (e.saved) {
+      this.results.saved = e.saved;
+      this.results.head();
+      if (e.saved.why) this.shell.finished(t(e.saved.why));
+    }
+    if (over) this.finished();
   }
 
   show(info) {
@@ -156,27 +194,41 @@ export class CheckPage {
     if (!got) return;
     if (!got.started) this.job = null;
     this.show(got);
+    if (got.busy && !this.job) { this.adopt(); this.draw(); }   // another one was before it
   }
 
-  /** A run has ended, or was stopped. What a finding counts as may have been changed since
-   *  it began, and it went by what it was then. */
+  /** A run has ended, or was stopped. What was to be saved then is for the page that is the
+   *  first to ask; what has been ticked here since is for the next run. */
   async finished() {
-    const { memory } = this;
-    const got = await this.ask("judge", [memory.verdicts]);
-    this.info = { ...this.info, ...got };
-    if (this.busy) { this.draw(); return; }     // the next one has begun
     const { info } = this;
-    this.turn("results");
-    this.results.load(info);
-    const { stopped, verdicts } = info.result;
-    if (!stopped) {
-      const { unusable, look, unsure, "not checked": unseen } = verdicts;
-      this.shell.finished(put("The check is done: {}.", joined([
-        `${unusable} not usable`, `${look} worth a look`,
-        unsure && `${unsure} not clear`, unseen && `${unseen} not checked`])));
+    const { stopped, verdicts } = info.result ?? {};
+    this.told = info.run.number;
+    if (info.result) {
+      this.turn("results");
+      this.results.load(info);
+      if (!stopped) {
+        const { unusable, look, unsure, "not checked": unseen } = verdicts;
+        this.shell.finished(put("The check is done: {}.", joined([
+          `${unusable} not usable`, `${look} worth a look`,
+          unsure && `${unsure} not clear`, unseen && `${unseen} not checked`,
+          idle(info.result)])));
+      }
     }
-    if (memory.outputs.length && memory.saveTo && !info.result.stopped) {
-      this.saveIn(memory.saveTo, memory.outputs);
+    let asked = null;
+    // not by ask(): it is handed over once, however old the answer is
+    try { ({ asked } = await this.ctx.window("survey.hand_over")); } catch { /* as in start() */ }
+    if (this.job === "run") return;             // the next one has begun
+    const toSave = Boolean(asked?.outputs.length && asked.save_to);
+    if (!info.result) {
+      const line = toSave
+        ? "Stopped before the first file, so there are no results and nothing was saved."
+        : "Stopped before the first file, so there are no results.";
+      this.said([line], true);
+      this.shell.finished(t(line));
+    } else if (toSave && !stopped) this.saveIn(asked.save_to, asked.outputs);
+    else if (toSave) {
+      this.results.saved = { why: "Stopped, so the files that were ticked were not saved." };
+      this.results.head();
     }
   }
 
@@ -263,11 +315,12 @@ export class CheckPage {
   }
 
   /** What *code* still needs before it can run, or "". Whether there are two files is known
-   *  only once there is a list of what was chosen last. */
+   *  only once there is a list of what was chosen last, and then at once: what was said of it
+   *  can be of what was chosen before. */
   lacking(code) {
     const said = this.memory.missing[code] || "";
-    const listed = this.info.source && !this.listing;
-    return !listed && said === this.checks.get(code).needs["two files"] ? "" : said;
+    const alone = this.info.source && !this.listing && this.info.source.files < 2;
+    return !alone && said === this.checks.get(code).needs["two files"] ? "" : said;
   }
 
   get ticked() { return [...this.checks.values()].filter((c) => this.memory.ticked[c.code]); }
@@ -307,13 +360,13 @@ export class CheckPage {
     unsettled.set(code, ask);
   }
 
-  /** The set of *checks*, as they are set. One that is kept has those as well that cannot run
-   *  on what is chosen now: with a single file there are no neighbours to check. */
-  setup(checks = this.ticked) {
+  /** The set of checks as it is ticked and set. It has those as well that cannot run on what
+   *  is chosen now: with a single file there are no neighbours to check. */
+  setup() {
     const { memory, info } = this;
     const { checks: _, ...rest } = info.setup;
     return { ...rest, outputs: memory.outputs, verdicts: memory.verdicts,
-             checks: Object.fromEntries(checks.map((c) => [
+             checks: Object.fromEntries(this.ticked.map((c) => [
                c.code, { version: c.version, settings: memory.settings[c.code] }])) };
   }
 
@@ -326,11 +379,11 @@ export class CheckPage {
 
   /** The results that are there, by what each finding counts as now. */
   async rejudge() {
-    if (!this.info.result) return;
+    if (!this.info.result && this.job !== "run") return;
     const info = await this.ask("judge", [this.memory.verdicts]);
     if (!info) return;
     this.info = { ...this.info, ...info };
-    this.results.refill(this.info);
+    if (this.job !== "run") this.results.refill(this.info);     // or the end of it comes yet
   }
 
   async saveSet() {
@@ -379,7 +432,10 @@ export class CheckPage {
       if (!info.source) return "Choose the recordings first.";
       if (!info.source.files) return "There are no recordings in it.";
     }
-    if (!this.chosen.length) return "Tick at least one check first.";
+    if (!this.chosen.length) {
+      const [first] = this.ticked;
+      return first ? this.lacking(first.code) : "Tick at least one check first.";
+    }
     if (memory.outputs.length && !memory.saveTo) return "Choose the folder to save in first.";
     return "";
   }
@@ -389,17 +445,17 @@ export class CheckPage {
     this.shell.starts();
     this.leave();
     this.job = "run";
-    this.running = { seen: true };
     this.notes = null;
-    clearInterval(this.clock);
-    this.clock = setInterval(() => this.drawProgress(), 1000);
+    this.time();
     this.turn("run");
-    const { choices } = this;
+    const { choices, memory } = this;
     const mine = ++this.starts;
     // a check that has just been given what it needs is to run as well
     await Promise.all([...this.unsettled.values()].map((ask) => ask()));
     if (mine === this.starts && choices === this.choices) {
-      await this.start("run", [this.setup(this.chosen), this.setup()]);
+      const lacking = this.ticked.map((c) => c.code).filter((code) => this.lacking(code));
+      await this.start("run", [this.setup(), lacking,
+                               (memory.outputs.length && memory.saveTo) || ""]);
     } else if (this.job === "run") {
       this.job = null;
       this.draw();
@@ -518,9 +574,11 @@ export class CheckPage {
     this.heading.textContent = t(`Checks: ${chosen.length} chosen`);
     for (const [code, { box, words }] of this.boxes) {
       const lacking = this.lacking(code);
-      box.value = Boolean(memory.ticked[code]) && !lacking;
-      box.input.disabled = Boolean(lacking);
-      box.classList.toggle("disabled", Boolean(lacking));
+      const ticked = Boolean(memory.ticked[code]);
+      box.value = ticked;
+      // one that is ticked can be unticked, or the results would go on to say that it did not run
+      box.input.disabled = Boolean(lacking) && !ticked;
+      box.classList.toggle("disabled", box.input.disabled);
       const about = t(this.checks.get(code).about);
       words.textContent = lacking ? t(lacking) : sentences(about)[0];
       words.title = about;
@@ -785,14 +843,17 @@ export class CheckPage {
     return [track, words, ui.button("Stop", { onClick: () => this.stop("job") })];
   }
 
-  /** The page of a run. It gives way to the start as soon as something else is chosen, so
-   *  what is chosen is what the run is of. */
+  /** The page of a run. Until the window has it going it is of what is chosen here. */
   runPart() {
-    const { memory, listing, info, chosen } = this;
-    const name = (listing ?? info.source)?.name || t("The Files list");
+    const { memory, listing, info } = this;
+    const run = info.run?.progress ? info.run : {
+      source: listing ?? info.source, checks: this.chosen.map((c) => c.code), save_to: memory.saveTo,
+      outputs: memory.outputs };
+    const name = run.source?.name || t("The Files list");
+    const chosen = run.checks.map((code) => this.checks.get(code));
     const checks = chosen.map((c) => t(c.title));
     const later = chosen.filter((c) => c.group !== "Each recording").map((c) => t(c.title));
-    const saveTo = memory.outputs.length ? memory.saveTo : "";
+    const saveTo = run.outputs.length ? run.save_to : "";
     const box = el("div", "run-box");
     const count = el("div", "run-count");
     const now = el("div", "run-now");
@@ -855,8 +916,7 @@ export class CheckPage {
   drawTimes(done, total, stage) {
     const { running, far } = this;
     if (total) running.began ??= performance.now();
-    // the page may have been opened in the middle of it
-    const been = running.seen && running.began !== undefined ? performance.now() - running.began : 0;
+    const been = running.began === undefined ? 0 : performance.now() - running.began;
     far.so.textContent = been ? t(`So far ${lasting(been / 1000)}`) : "";
     far.left.textContent = been < TELLS || !done || stage ? ""
       : t(`About ${lasting(been / 1000 * (total - done) / done)} to go`);

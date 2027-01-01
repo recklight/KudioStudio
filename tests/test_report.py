@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import math
 import os
+import re
 from pathlib import Path
 
 import numpy as np
@@ -329,9 +330,9 @@ def recorded(root, **files):
     return paths
 
 
-def ran(root, paths, *checks, others=(), **more):
+def ran(root, paths, *checks, others=(), lost=None, **more):
     made = [c if isinstance(c, (Level, Changed, Format)) else c() for c in checks]
-    return Report(str(root), paths, others, made, run_checks(paths, made, **more), 1.0)
+    return Report(str(root), paths, others, made, run_checks(paths, made, **more), 1.0, lost=lost)
 
 
 def table(path):
@@ -350,7 +351,9 @@ def test_the_old_columns_are_what_they_were(tmp_path):
     ran(tmp_path, paths, Level, Tones, Speech, Join).save(str(tmp_path / "out"), ["csv"])
     old, new = table(tmp_path / "old.csv"), table(tmp_path / "out" / "survey.csv")
     assert [*old[0]] == list(survey.CSV_FIELDS) and [*new[0]] == [
-        *survey.CSV_FIELDS, "seam_ratio", "verdict", "clipped_by_channel"]
+        *survey.CSV_FIELDS, "seam_ratio", "verdict", "clipped_by_channel", "not_run",
+        "channels", "peak_dbfs_by_channel", "rms_dbfs_by_channel", "full_scale_by_channel",
+        "grid_bits_by_channel", "band_edge_hz_by_channel"]
     for was, row in zip(old, new):
         # the first of a folder is joined to nothing: 2.4 said nan and False of it
         skip = {"join_ratio", "repeats"} if row["join_ratio"] == "" else set()
@@ -361,7 +364,96 @@ def test_the_old_columns_are_what_they_were(tmp_path):
     assert (stereo["clipped"], stereo["verdict"]) == (old[2]["clipped"], "look")
     left, right = map(int, stereo["clipped_by_channel"].split())
     assert left > 1000 and right == 0
+    # what was found is no reason for having no answer
+    assert stereo["not_run"].startswith("join: ") and "; " not in stereo["not_run"]
     assert float(new[1]["seam_ratio"]) < 2
+
+
+def test_the_rate_that_the_average_points_to_is_not_said_of_a_channel():
+    (row,) = report(one("1.wav", values={"level": {
+        "band_limited": True, "band_edge_hz": 1990.0, "source_rates": (4000,),
+        "band_edge_hz_by_channel": (1990.0, math.nan)}})).rows("all", "", None, True)["rows"]
+    assert row["cells"][7] == "1990 Hz (4000 Hz)"
+    assert [cells[7] for cells in row["each"]] == ["1990 Hz", "none"]
+
+
+@pytest.mark.parametrize("full", [True, False])
+def test_each_channel_has_a_line_as_its_own_file_would_have(tmp_path, full):
+    """In the columns that it has a figure for, and only when it is asked for."""
+    y = noise(3, 2, 1)
+    y[:, 0] = np.clip(40 * y[:, 0], -1, 1)
+    y[:, 1] = np.fft.irfft(np.fft.rfft(y[:, 1]) * (np.arange(len(y) // 2 + 1) < 1.1 * len(y) / 8))
+    paths = recorded(tmp_path, both=y, left=y[:, :1], right=y[:, 1:])
+    rep = ran(tmp_path, paths, Level({"every_channel": full}))
+    asked = ("all", "Clipped", None, True)
+    both, left, right = sorted(rep.rows(*asked)["rows"], key=lambda row: row["name"])
+    assert left["each"] == right["each"] == []
+    columns = rep.columns()
+    there = ["Peak", "Clipped", *(["Full scale", "Grid bits", "Band limit"] if full else [])]
+    assert both["each"] == [[cell if column in there else "" for column, cell in
+                             zip(columns, row["cells"])] for row in (left, right)]
+    stops = columns.index("Band limit")
+    assert left["cells"][stops] == "none" and re.fullmatch(r"1[01]\d\d Hz", right["cells"][stops])
+    assert not any("each" in row for row in rep.rows("all", "Clipped")["rows"])
+    # 80 000 lines take half a second to make, and a click on a heading is no reason to
+    again = next(row for row in rep.rows("all", "File", None, True)["rows"]
+                 if row["name"] == both["name"])
+    assert again["each"] is both["each"]
+    # one of the other checks has no figures of a channel, and what was not read has none
+    (tmp_path / "shut.wav").write_bytes(b"not a recording at all")
+    for got in (ran(tmp_path, paths[:1], Tones),
+                ran(tmp_path, [str(tmp_path / "shut.wav")], Level())):
+        assert [row["each"] for row in got.rows(*("all", "", None, True))["rows"]] == [[]]
+
+
+def test_the_figures_of_each_channel_are_in_their_order(tmp_path):
+    """One that has no figure keeps its place."""
+    y = noise(3, 2, 1)
+    y[:, 0] = np.clip(40 * y[:, 0], -1, 1)
+    low = np.fft.irfft(np.fft.rfft(y[:, 1]) * (np.arange(len(y) // 2 + 1) < 1.5 * len(y) / 8))
+    y[:, 1] = low
+    paths = recorded(tmp_path, a=y, b=y[:, :1])
+    (tmp_path / "c.wav").write_bytes(b"not a recording at all")
+    for full, name in ((True, "full"), (False, "fast")):
+        (tmp_path / name).mkdir()
+        ran(tmp_path, [*paths, str(tmp_path / "c.wav")], Level({"every_channel": full})).save(
+            str(tmp_path / name), ["csv"])
+    two, one, shut = table(tmp_path / "full" / "survey.csv")
+    assert [row["channels"] for row in (two, one, shut)] == ["2", "1", ""]
+    each = {k: v.split() for k, v in two.items() if k.endswith("_by_channel")}
+    assert len(each) == 6 and {len(v) for v in each.values()} == {2}
+    assert each["peak_dbfs_by_channel"][0] == "0.0" and each["full_scale_by_channel"][1] == "0"
+    edge = each["band_edge_hz_by_channel"]
+    assert edge[0] == "nan" and float(edge[1]) == pytest.approx(1500, abs=60)
+    assert not [k for row in (one, shut) for k, v in row.items() if v and "_by_channel" in k]
+    two = table(tmp_path / "fast" / "survey.csv")[0]
+    assert [k for k, v in two.items() if v and "_by_channel" in k] == [
+        "clipped_by_channel", "peak_dbfs_by_channel", "rms_dbfs_by_channel"]
+
+
+def test_the_figures_of_the_channels_are_no_formula_to_excel(tmp_path):
+    """-3.0 -15.4 would be -18.4 in it, and -3.0 -inf no number at all."""
+    y, nothing = noise(1, 2, 1), np.zeros((SR, 1))
+    top = np.clip(y[:, :1], -1, 0.1)
+    top[10] = 32767 / 32768                         # -0.0003 dB
+    paths = recorded(tmp_path, a=y, b=np.hstack([y[:, :1], nothing]), c=np.hstack([top, y[:, 1:]]),
+                     d=np.hstack([nothing, y[:, :1]]), e=np.hstack([nothing, nothing]))
+    rep = ran(tmp_path, paths, Level({"every_channel": True}))
+    rep.save(str(tmp_path), ["csv"])
+    rows = table(tmp_path / "survey.csv")
+    each = [{k: v for k, v in row.items() if k.endswith("_by_channel")} for row in rows]
+    assert not [cell for row in each for cell in row.values() if cell[:1] in ("=", "+", "-", "@")]
+    both, right, full, left, silent = ([float(v) for v in row["peak_dbfs_by_channel"].split()]
+                                       for row in each)
+    assert -30 < both[0] < -5 > both[1] > -30
+    assert right == [both[0], -math.inf] and left == [-math.inf, both[0]]
+    assert silent == [-math.inf, -math.inf]
+    assert full == [0.0, both[1]] and each[2]["peak_dbfs_by_channel"].startswith("0.0 -")
+    assert {row["clipped_by_channel"] for row in each} == {"0 0"}       # no 0.0: they are counted
+    # and the table has a line for one without a sound too
+    peak = rep.columns().index("Peak")
+    assert [[cells[peak] for cells in row["each"]] for row in rep.rows("all", "", None, True)["rows"]
+            if row["name"] in ("b.wav", "e.wav")] == [[f"{both[0]:.1f}", "—"], ["—"] * 2]
 
 
 def test_what_was_not_ticked_is_blank_in_both_tables(tmp_path):
@@ -371,18 +463,88 @@ def test_what_was_not_ticked_is_blank_in_both_tables(tmp_path):
     rep = Report(str(tmp_path), [*paths, late], [], [Format({"rate": SR}), Tones()], results, 1.0)
     rep.save(str(tmp_path), ["csv"])
     rows = table(tmp_path / "survey.csv")
+    *rows, last = rows
     assert [Path(r["path"]).name for r in rows] == ["1.wav", "2.wav", "1.wav"]
     for row in rows:
         blank = {k for k, v in row.items() if v == ""}
         assert blank >= {"peak_dbfs", "clipped", "band_limited", "voice", "repeats", "problems",
                          "seam_ratio", "error"}
         assert not blank & {"path", "folder", "sr", "seconds", "modified", "lines", "verdict"}
+        assert row["not_run"] == ""
+    # nothing is known of the one whose turn did not come, and that is said
+    assert {k: v for k, v in last.items() if v} == {
+        "path": late, "folder": str(tmp_path / "b"), "verdict": "not checked",
+        "not_run": "Stopped before this file's turn."}
     folders = table(tmp_path / "survey_folders.csv")
     assert [*folders[0]] == ["folder", "files", "failed", *survey.FILTERS, "Not usable",
-                             "Worth a look", "Cannot tell", "Passed"]
+                             "Worth a look", "Cannot tell", "Passed", "Not checked"]
     assert [(Path(f["folder"]).name, f["files"], f["clipped"], f["seam"], f["any finding"],
-             f["narrowband lines"], f["Not usable"], f["Passed"]) for f in folders] == [
-        ("a", "2", "", "", "", "0", "1", "1"), ("b", "1", "", "", "", "0", "0", "1")]
+             f["narrowband lines"], f["Not usable"], f["Passed"], f["Not checked"])
+            for f in folders] == [("a", "2", "", "", "", "0", "1", "1", "0"),
+                                  ("b", "1", "", "", "", "0", "0", "1", "1")]
+
+
+def test_a_row_says_which_check_has_no_answer_and_why(tmp_path, chinese):
+    """Whether it could not run at all, or not on that file."""
+    paths = recorded(tmp_path, a__1=noise(2), b__1=noise(2, 1, 2))
+    recorded(tmp_path, b__3=noise(2, 1, 3))
+    broken = tmp_path / "b" / "2.wav"
+    broken.write_bytes(b"not a recording at all")
+
+    def saved(*of, checks=(Tones, Join), say=str):
+        out = tmp_path / f"out {len(list(tmp_path.iterdir()))}"
+        out.mkdir()
+        ran(tmp_path, list(of), *checks).save(str(out), ["csv"], say)
+        return table(out / "survey.csv"), table(out / "survey_folders.csv")
+
+    def reasons(*of, **more):
+        return [(row["verdict"], row["not_run"]) for row in saved(*of, **more)[0]]
+    assert reasons(paths[0]) == [("pass", "join: Needs at least two files.")]
+    assert "Join" not in ran(tmp_path, paths[:1], Tones, Join).columns()
+    assert reasons(paths[0], say=chinese) == [("pass", "join: 至少要有兩個檔案。")]
+    unread = "Not run, because no sound could be read from the file."
+    alone = ("Nothing to compare it with: no file before or after it in the same folder has a "
+             "name that differs only by the last number or a time.")
+    assert reasons(*paths, str(broken)) == [
+        ("unsure", f"join: {alone}"), ("pass", ""),
+        ("unusable", f"tones: {unread}; join: {unread}")]
+    (_, (verdict, why)) = reasons(str(broken), str(broken.with_name("3.wav")), say=chinese)
+    assert verdict == "unsure" and why.startswith("join: 前一個檔 2.wav 有問題")
+    # with nothing else ticked, no file was checked, and there is a row for each all the same
+    rows, folders = saved(*paths, checks=[Join])
+    assert [row["path"] for row in rows] == paths and {
+        (row["verdict"], row["not_run"], row["sr"]) for row in rows} == {
+        ("not checked", f"join: {alone}", "")}
+    assert [(f["files"], f["clipped"], f["Not checked"]) for f in folders] == [("0", "", "1")] * 2
+    # and the same reason once on the page and in the list of findings
+    rep = ran(tmp_path, paths, Join)
+    assert [row["text"] for row in rep.rows("not checked")["rows"]] == [alone] * 2
+    rep.save(str(tmp_path), ["findings"])
+    assert [(r["file"], r["verdict"], r["text"]) for r in table(
+        tmp_path / "survey_findings.csv") if r["file"]] == [
+            ("a/1.wav", "not checked", alone), ("b/1.wav", "not checked", alone)]
+
+
+def test_a_file_too_short_to_answer_says_so_where_that_is_all_there_is_to_say(tmp_path):
+    """Too short for one figure of several is no check without an answer."""
+    paths = recorded(tmp_path, a__1=noise(0.05), a__2=0 * noise(2), a__3=0 * noise(2))
+    ran(tmp_path, paths, Level, Speech, Join).save(str(tmp_path), ["csv"])
+    kinds = [[part.split(": ")[0] for part in row["not_run"].split("; ") if part]
+             for row in table(tmp_path / "survey.csv")]
+    assert kinds == [["speech"], ["join"], ["join"]]
+
+
+def test_a_folder_that_would_not_open_is_on_a_row_of_its_own(tmp_path):
+    """It is not one file in the folder that it is in."""
+    (path,) = recorded(tmp_path, a__1=noise(1))
+    lost = {str(tmp_path / "a" / "in"): "shut", str(tmp_path / "a" / "9.wav"): "gone"}
+    ran(tmp_path, [path], Level, lost=lost).save(str(tmp_path), ["csv"])
+    assert [(f["folder"], f["files"], f["Not checked"]) for f in table(
+        tmp_path / "survey_folders.csv")] == [(str(tmp_path / "a"), "1", "1"),
+                                              (str(tmp_path / "a" / "in"), "0", "1")]
+    assert {f["path"]: f["folder"] for f in table(tmp_path / "survey.csv")} == {
+        path: str(tmp_path / "a"), **{p: p if why == "shut" else str(tmp_path / "a")
+                                      for p, why in lost.items()}}
 
 
 def test_a_file_that_would_not_open_has_its_reason_and_no_figures(tmp_path):

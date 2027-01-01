@@ -129,7 +129,7 @@ def test_what_the_page_opens_with(studio):
     assert got["file_kinds"]["unreadable"] == {"label": "Will not open", "verdict": "unusable"}
     json.dumps(got, allow_nan=False)
     # the page has the columns and the rows of a run from `rows`, and only when it asks
-    assert set(got) == {"id", "serial", "busy", "n", "source", "result", "unsaved", "setup",
+    assert set(got) == {"id", "serial", "busy", "n", "source", "result", "unsaved", "run", "setup",
                         "standard",
                         "notes", "outputs", "checks", "verdicts", "file_kinds", "metrics",
                         "time_pattern"}
@@ -496,11 +496,11 @@ def test_closing_the_window_asks_before_a_run_is_stopped(studio, rec, monkeypatc
     """Hours of it could go with one click. A page that does not answer keeps nothing open."""
     began, go, run = threading.Event(), threading.Event(), survey_page.run_checks
 
-    def slow(files, checks, progress, stop, each):
+    def slow(files, checks, progress, stop, each, **more):
         progress("", 1.4, 4, "3_good.wav")
         began.set()
         assert go.wait(20)
-        return run(files, checks, progress=progress, stop=stop, each=each)
+        return run(files, checks, progress=progress, stop=stop, each=each, **more)
     monkeypatch.setattr(survey_page, "run_checks", slow)
     studio.call("survey.choose", ["folder", [str(rec)]])
     studio.call("survey.run", [LEVEL])
@@ -684,7 +684,8 @@ def test_a_run_ends_with_its_results(studio, rec):
     assert studio.call("survey.run", [LEVEL])["busy"]
     finished(studio)
     events = [e for e in drain() if e["type"] == "panel"]
-    (last,) = [e["info"] for e in events if "info" in e]
+    first, last = [e["info"] for e in events if "info" in e]
+    assert first["busy"] and first["run"]["checks"] == ["level", "dropouts"]
     assert not last["busy"] and last["source"]["files"] == 5
     assert last["result"]["verdicts"] == {"pass": 2, "look": 2, "unusable": 1, "unsure": 0,
                                           "not checked": 1}
@@ -791,7 +792,7 @@ def test_a_run_that_breaks_is_said_and_over(studio, rec, monkeypatch):
     events = drain()
     assert "The check failed — RuntimeError: no more room" in [
         e["text"] for e in events if e["type"] == "message"]
-    (last,) = [e["info"] for e in events if e["type"] == "panel" and "info" in e]
+    _, last = [e["info"] for e in events if e["type"] == "panel" and "info" in e]
     assert last["busy"] is False and last["result"] is None and not info["busy"]
     assert closing(studio)[0] is None                   # there is nothing left to stop
     with pytest.raises(ValueError, match="nothing was checked"):
@@ -1191,7 +1192,8 @@ def test_a_recorder_without_a_clock_does_not_stop_the_tables(studio, rec, tmp_pa
     assert saved(studio, str(tmp_path), ["csv"])["written"] == ["survey.csv", "survey_folders.csv"]
     with open(tmp_path / "survey.csv", encoding="utf-8-sig", newline="") as f:
         times = {Path(r["path"]).name: r["modified"] for r in csv.DictReader(f)}
-    assert len(times) == 4 and times["2_hole.wav"]
+    # the last is what is not looked at, of which only that is known
+    assert len(times) == 5 and times["2_hole.wav"] and times["notes.m4a"] == ""
     line = studio.call("survey.timeline", ["Peak", "modified"])
     if os.name == "nt":             # there is no date before 1970 there
         assert times["1_hot.wav"] == "" and "1 without a time" in line["summary"]

@@ -27,7 +27,7 @@ import numpy as np
 
 from kudiostudio.tools import survey
 from kudiostudio.tools.checks import (FILE_KINDS, LOOK, NOT_CHECKED, PASS, UNSURE, UNUSABLE,
-                                      VERDICTS, Check, Checked, Finding, Results, Take)
+                                      VERDICTS, Check, Checked, Finding, Outcome, Results, Take)
 from kudiostudio.tools.recordings import CHECKS, as_checked, names_from, sums_from, write_sums
 
 #: what makes a file worth listing, the worst first
@@ -65,11 +65,21 @@ NOT_READ = ("out-of-reach", "unreadable", "breaks-off", "memory", "odd-rate", "e
 SKIPPED = "skipped"
 #: for a check that Stop came before
 CUT = "stopped"
+#: for one that could not run, whatever the file
+MISSING = "missing"
+#: what stands in the place of an answer, in any of the checks
+NO_ANSWERS = (SKIPPED, CUT, MISSING, "damaged", "failed")
+#: and by name where it does in one: "speech.short" is all that one has to say of the file, and
+#: "level.short" is not
+NOTHING_SAID = ("speech.short", "join.single", "join.unread", "join.rates", "join.still",
+                "repeats.unread")
 #: the files of each thing that can be saved
 FILES = {"csv": ("survey.csv", "survey_folders.csv"), "findings": ("survey_findings.csv",),
          "sha256": ("survey.sha256",)}
-#: the columns of `survey.csv` after those of `survey.CSV_FIELDS`
-ADDED = ("seam_ratio", "verdict", "clipped_by_channel")
+#: the columns of `survey.csv` after those of `survey.CSV_FIELDS`. New ones go at the end
+ADDED = ("seam_ratio", "verdict", "clipped_by_channel", "not_run", "channels",
+         "peak_dbfs_by_channel", "rms_dbfs_by_channel", "full_scale_by_channel",
+         "grid_bits_by_channel", "band_edge_hz_by_channel")
 #: how many are named of the files that have changed since they were checked, or are gone
 NAMED = 3
 LISTED = ("file", "verdict", "check", "kind", "channel", "start", "end", "value", "unit",
@@ -110,10 +120,14 @@ class Report:
         everything = [*files, *others, *self._lost]
         self.names: Dict[str, str] = dict(zip(everything, names_from(base, everything)))
         self._checks = [c for c in CHECKS if c.code in {check.code for check in checks}]
+        self._ran = [c for c in self._checks if not any(
+            f.kind == MISSING for f in results.about.get(c.code, Outcome()).findings)]
         self._files = {c.take.path: c for c in results.files}
         self._late, self._others = list(files[len(results.files):]), list(others)
         self._values = {c.take.path: {k: v for o in c.outcomes.values()
                                       for k, v in o.values.items()} for c in results.files}
+        #: what `_each` has made: every sort and filter of the table asks for it again
+        self._channels: Dict[str, List[List[str]]] = {}
 
     # ------------------------------------------------------------ one file
 
@@ -162,7 +176,7 @@ class Report:
         """The top of the page."""
         verdicts = Counter(c.verdict(self.verdicts) for c in self._files.values())
         verdicts[NOT_CHECKED] = len(self._unseen())
-        return {"files": sum(verdicts[v] for v in (PASS, *FOUND)), "checks": len(self._checks),
+        return {"files": sum(verdicts[v] for v in (PASS, *FOUND)), "checks": len(self._ran),
                 "seconds": round(self.seconds, 1), "stopped": self.results.stopped,
                 "undone": self.results.undone,
                 "verdicts": {v: verdicts[v] for v in (PASS, *reversed(FOUND), NOT_CHECKED)},
@@ -172,27 +186,42 @@ class Report:
     def _unseen(self) -> List[Tuple[str, str]]:
         """What was not checked, each with the reason."""
         return ([(p, UNSEEN[why]) for p, why in self._lost.items()]
-                + [(p, UNSEEN["nothing"]) for p, c in self._files.items() if c.verdict()
-                   == NOT_CHECKED] + [(p, UNSEEN["stopped"]) for p in self._late]
+                + [(p, next((f.text for f in c.findings), UNSEEN["nothing"]))
+                   for p, c in self._files.items() if c.verdict() == NOT_CHECKED]
+                + [(p, UNSEEN["stopped"]) for p in self._late]
                 + [(p, UNSEEN["ending"].format(Path(p).suffix.lower())) for p in self._others])
+
+    def _not_run(self, path: str, say: Callable[[str], str]) -> List[str]:
+        """The checks that have no answer for the file at *path*, each with the reason."""
+        out, c = [], self._files.get(path)
+        for check in self._checks if c else ():
+            outcome = c.outcomes.get(check.code)
+            if outcome and (outcome.done or outcome.findings):
+                found = [f for f in outcome.findings
+                         if f.kind in NO_ANSWERS or f.name in NOTHING_SAID]
+            else:                       # then the reason is the same for all of the files
+                found = self.results.about.get(check.code, Outcome()).findings
+            out += [f"{check.code}: {say(f.text)}" for f in found]
+        return out
 
     def _seen(self) -> List[Checked]:
         return [c for c in self._files.values() if c.verdict() != NOT_CHECKED]
 
     def columns(self) -> List[str]:
         """Those that the checks of this run have something for."""
-        there = {column for check in self._checks for column in check.columns}
+        there = {column for check in self._ran for column in check.columns}
         return [c for c in survey.COLUMNS if c in there or c not in FIGURES]
 
-    def rows(self, which: str = "all", column: str = "",
-             descending: Optional[bool] = None) -> Dict[str, Any]:
+    def rows(self, which: str = "all", column: str = "", descending: Optional[bool] = None,
+             channels: bool = False) -> Dict[str, Any]:
         """The lines of *which*, one of `filters`, sorted by *column*. Without one the list
         of what was found has the worst first, and any other the order of the files. A
         name goes from A to Z and a figure from the largest down, unless *descending*
         says otherwise; a file that has nothing there comes last both ways. What was not
         checked has no figures, so there only the name sorts, and ``column`` comes back
         blank for any other. ``opens`` is false for what cannot go into the Files list: a
-        folder, a file that is gone, or a format that is not read."""
+        folder, a file that is gone, or a format that is not read. With *channels* a file
+        that has more than one has the cells of each of them under ``each``."""
         columns = self.columns()
         if which not in FILTERS and which not in VERDICTS and which.partition(".")[0] not in (
                 "file", *(c.code for c in CHECKS)):
@@ -221,6 +250,12 @@ class Report:
                                          descending)
                 picked = [self._files[r.path] for r in order]
             rows = [self._row(c, shown[c.take.path], columns) for c in picked]
+            if channels:
+                for row in rows:
+                    path = row["path"]
+                    if path not in self._channels:
+                        self._channels[path] = self._each(path, shown[path], columns)
+                    row["each"] = self._channels[path]
         return {"which": which, "column": column, "descending": descending,
                 "filters": self.filters(), "columns": columns, "rows": rows}
 
@@ -268,6 +303,21 @@ class Report:
                           channel=first.channel if first else None,
                           channels=info.channels if info else None,
                           more=max(total - 1, 0), seconds=info.duration if info else None)
+
+    def _each(self, path: str, shown: survey.SurveyRow,
+              columns: Sequence[str]) -> List[List[str]]:
+        """The cells of every channel of a file with more than one: blank where there is a
+        figure of the average alone, or of the whole file."""
+        suffix, out, row = "_by_channel", [], dataclasses.replace(shown)
+        each = {k[:-len(suffix)]: v for k, v in self._values[path].items() if k.endswith(suffix)}
+        for figures in zip(*each.values()):
+            own = dict(zip(each, figures))
+            if "band_edge_hz" in own:
+                own.update(band_limited=math.isfinite(own["band_edge_hz"]), source_rates=())
+            vars(row).update(own)
+            cells = dict(zip(survey.COLUMNS, survey.cells(row, "")))
+            out.append([cells[c] if FIGURES.get(c) in own else "" for c in columns])
+        return out
 
     def _shown(self, c: Checked) -> survey.SurveyRow:
         """*c* as the table has it, by what was judged: the clipped samples of all the
@@ -324,7 +374,8 @@ class Report:
         the SHA256 list.
 
         :raises OSError: when it cannot be written."""
-        writers = {"survey.csv": self._write_files, "survey_folders.csv": self._write_folders,
+        writers = {"survey.csv": lambda path: self._write_files(path, say),
+                   "survey_folders.csv": self._write_folders,
                    "survey_findings.csv": lambda path: self._write_findings(path, say, halt)}
         wanted = [name for o in FILES if o in outputs for name in FILES[o]]
 
@@ -382,21 +433,36 @@ class Report:
                 since["gone"].append(path)
         return since
 
-    def _write_files(self, path: str) -> None:
+    def _folder(self, path: str) -> str:
+        """The folder that *path* is counted in: its own when it is one that would not open,
+        which is not one file more in the one that it is in."""
+        return path if self._lost.get(path) in ("shut", "bare") else str(Path(path).parent)
+
+    def _write_files(self, path: str, say: Callable[[str], str]) -> None:
+        fields = [*survey.CSV_FIELDS, *ADDED]
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)
-            w.writerow([*survey.CSV_FIELDS, *ADDED])
+            w.writerow(fields)
             for c in self._seen():
-                values = {**self._values[c.take.path], "verdict": c.verdict(self.verdicts)}
-                if "clipped_by_channel" in values:
-                    values["clipped_by_channel"] = " ".join(
-                        map(str, values["clipped_by_channel"]))
+                values = {**self._values[c.take.path], "verdict": c.verdict(self.verdicts),
+                          "not_run": "; ".join(self._not_run(c.take.path, say))}
+                if c.take.info:
+                    values["channels"] = c.take.info.channels
+                for k in [k for k in values if k.endswith("_by_channel")]:
+                    # + 0 for the -0.0 of a peak right under full scale. Excel would take what
+                    # begins with a minus for a formula, and show -3.0 -15.4 as -18.4
+                    text = " ".join(str(round(v, 3) + 0) for v in values[k])
+                    values[k] = f" {text}" if text.startswith("-") else text
                 there = {"path", "folder", "error", *values,
                          *(["sr", "seconds"] if c.take.info else []),
                          *(["modified"] if c.take.modified is not None else [])}
                 old = zip(survey.CSV_FIELDS, survey.csv_line(self._measured(c)))
                 w.writerow([v if k in there else "" for k, v in old]
                            + [values.get(k, "") for k in ADDED])
+            for file, why in self._unseen():
+                line = {"path": file, "folder": self._folder(file), "verdict": NOT_CHECKED,
+                        "not_run": "; ".join(self._not_run(file, say)) or say(why)}
+                w.writerow([line.get(k, "") for k in fields])
 
     def _write_folders(self, path: str) -> None:
         there = {name for values in self._values.values() for name in values}
@@ -404,14 +470,20 @@ class Report:
         for c in self._seen():
             verdicts.setdefault(str(Path(c.take.path).parent), Counter())[
                 c.verdict(self.verdicts)] += 1
-        added = [VERDICTS[v] for v in (*FOUND, PASS)]
+        for file, _ in self._unseen():
+            verdicts.setdefault(self._folder(file), Counter())[NOT_CHECKED] += 1
+        added = (*FOUND, PASS, NOT_CHECKED)
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
-            w = csv.DictWriter(f, ["folder", "files", "failed", *survey.FILTERS, *added])
+            w = csv.DictWriter(f, ["folder", "files", "failed", *survey.FILTERS,
+                                   *(VERDICTS[v] for v in added)])
             w.writeheader()
             for line in survey.folder_summary(self.measured()):
                 line.update({k: "" for k, names in COUNTED.items() if not there & set(names)})
-                line.update({VERDICTS[v]: verdicts[line["folder"]][v] for v in (*FOUND, PASS)})
-                w.writerow(line)
+                counts = verdicts.pop(line["folder"])
+                w.writerow({**line, **{VERDICTS[v]: counts[v] for v in added}})
+            for folder, counts in verdicts.items():         # where no file was checked
+                w.writerow({"folder": folder, "files": 0, "failed": 0,
+                            VERDICTS[NOT_CHECKED]: counts[NOT_CHECKED]})
 
     def _write_findings(self, path: str, say: Callable[[str], str],
                         halt: Callable[[], None]) -> None:
@@ -423,8 +495,9 @@ class Report:
         with open(path, "w", newline="", encoding="utf-8-sig") as out:
             w = csv.DictWriter(out, LISTED)
             w.writeheader()
-            for file, c in self._files.items():
+            for c in self._seen():
                 halt()
+                file = c.take.path
                 name, found = _cell(self.names[file]), self._numbered(self._ranked(c))
                 w.writerows(line(name, f) for f in found)
                 kept = Counter((f["check"], f["kind"], f["verdict"]) for f in found)

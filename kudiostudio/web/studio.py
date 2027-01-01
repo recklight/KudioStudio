@@ -330,6 +330,8 @@ class Studio:
         self._image_lock = threading.Lock()
         self._image_key = None
         self._image: Optional[analysis.Image] = None
+        #: the colour scale of the last one that was drawn, and what it was drawn of
+        self._scale: Optional[Tuple[Any, float, Tuple[float, float]]] = None
         self._levels: Dict[int, Dict] = {}
 
         self.editing = Editing(self)
@@ -558,6 +560,7 @@ class Studio:
             "sidebar": {"width": self.sidebar_width, "default": SIDEBAR_WIDTH,
                         "min": SIDEBAR_WIDTHS[0], "max": SIDEBAR_WIDTHS[1]},
             "busy": [owner for owner, _ in self.jobs.running()],
+            "jobs": dict(self.jobs.running()),
             "monitoring": self.monitor.running,
             "version_info": {"kudiostudio": __version__, "kudio": kudio.__version__},
         }
@@ -1093,13 +1096,14 @@ class Studio:
         key = (version, settings, origin)
         with self._image_lock:
             if self._image_key != key:
-                fresh = analysis.image(y, sr, settings)
-                last, last_key = self._image, self._image_key
-                if last is not None and last_key is not None \
-                        and last_key[1:] == (settings, origin) \
-                        and abs(fresh.duration - last.duration) <= SAME_CLIP_S:
-                    fresh = replace(fresh, levels=last.levels)
-                self._image, self._image_key = fresh, key
+                of, seconds, levels = self._scale or (None, 0.0, None)
+                if of != key[1:] or abs(len(y) / sr - seconds) > SAME_CLIP_S:
+                    levels = None
+                # let go of the last one first: of a long clip there is no room for two
+                self._image = self._image_key = None
+                self._image = analysis.image(y, sr, settings, levels)
+                self._image_key = key
+                self._scale = key[1:], self._image.duration, self._image.levels
             return self._image, version
 
     @command
@@ -1113,7 +1117,7 @@ class Studio:
         y, sr, _ = self.audio()
         if y is None:
             return {"version": version, "empty": True}
-        self.lock.release()            # a long file takes half a second
+        self.lock.release()            # half an hour of sound takes half a minute
         try:
             measured = measure(analysis.mono(y), sr)
         finally:
@@ -1203,12 +1207,14 @@ class Studio:
     def first_page(self) -> Dict:
         """Where a page that has just loaded begins: with the checks, or with what is open
         already, a clip or a manifest, on the page where those are. So is the button that
-        stops a take."""
+        stops a take. ``check`` says that the page of the checks has something to hear of,
+        whichever is in front."""
         manifest, record = self.panel("manifest"), self.panel("record")
         reading = manifest.busy or manifest.view()["loaded"]
         there = reading or self.session.has_audio or record.busy or record.streaming
         return {"page": "edit" if there else "check",
-                "tool": manifest.id if reading else ""}
+                "tool": manifest.id if reading else "",
+                "check": self.panel("survey").expects_page}
 
     @command
     def open_guide(self) -> Dict:

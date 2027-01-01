@@ -577,9 +577,13 @@ function applyState(next) {
       if (overview.version === next.version) wave.setAudio(next.version, Math.max(peak, held));
     });
     spec.setAudio(next.version);
-    // measured from audio that is no longer there; the new one is on its way
-    loudness = null;
-    applyLoudness();
+    // measured from audio that is no longer there; the new one is on its way,
+    // and for half an hour of it that takes half a minute
+    if (newFile) clearLevels();
+    else {
+      loudness = null;
+      applyLoudness();
+    }
     refreshLevels();
   } else if (previous.call !== next.call
              || previous.analysis.log_freq !== next.analysis.log_freq) {
@@ -831,8 +835,10 @@ function animate() {
 
 async function refreshLevels() {
   if (!state?.has_audio || levelsVersion === state.version) return;
-  levelsVersion = state.version;
+  const version = levelsVersion = state.version;
   const measured = await command("levels");
+  // the figures there are of what was open before
+  if (!measured && version === state.version) clearLevels();
   if (!measured || measured.empty || measured.version !== state.version) return;
   loudness = { curve: measured.curve, shortTerm: measured.short_term_s };
   applyLoudness();
@@ -1105,11 +1111,12 @@ async function boot() {
   // how many lines the window has sent the status bar since this page
   // opened, so a line said before it opened cannot replace a newer one
   let heard = 0;
+  const toldOf = new Set();
   listen((event) => {
     if (event.type === "state") applyState(event.state);
     else if (event.type === "message") { heard += 1; status(event.text, event.warn); }
     else if (event.type === "playback") onPlayback(event);
-    else if (event.type === "job") { onJob(event); panels.event(event); }
+    else if (event.type === "job") { toldOf.add(event.owner); onJob(event); panels.event(event); }
     else if (event.type === "overlay") spec.setOverlay(event.curve);
     else if (event.type === "monitor") onMonitor(event);
     else if (event.type === "tool") {
@@ -1121,10 +1128,13 @@ async function boot() {
     else { panels.event(event); check.event(event); }
   }, (connected) => $("status-dot").classList.toggle("offline", !connected));
   applyState(await call("state"));
+  // what was heard of a job is newer than the answer
+  for (const [owner, label] of Object.entries(state.jobs)) {
+    if (!toldOf.has(owner)) onJob({ owner, busy: true, label });
+  }
   const first = await call("first_page");
   showPage(first.page);
   spec.setOverlay(await call("overlay"));
-  for (const owner of state.busy) onJob({ owner, busy: true, label: "" });
   await panels.load();
   if (first.tool) await panels.select(first.tool);
   status("");
@@ -1135,6 +1145,8 @@ async function boot() {
   const { left_out: leftOut, said, said_warn: warns } = await call("about");
   if (said && heard === before) status(said, warns);
   if (leftOut.length) status(leftOut.join("; "), true);
+  // a run that was on before the page was loaded has its end said here as well
+  if (first.check) check.open();
 }
 
 boot().catch((error) => {

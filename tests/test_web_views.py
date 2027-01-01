@@ -28,6 +28,7 @@ import pytest
 
 import kudio
 from kudiostudio import i18n
+from kudiostudio import measure as measure_module
 from kudiostudio.measure import TRUE_PEAK_WARN_DBTP, measure
 from kudiostudio.session import AudioSession, Marker
 from kudiostudio.tools import metrics
@@ -173,6 +174,7 @@ class Element {
     this.found = new Map();
     this.clientWidth = 900;
     this.clientHeight = 240;
+    this.scrollTop = 0;
   }
 
   get textContent() { return this.own + this.children.map((c) => c.textContent).join(""); }
@@ -835,6 +837,139 @@ def test_a_clip_shorter_than_the_window_still_measures_what_it_can():
     assert np.isnan(m.range_lu)
 
 
+def _alike(a, b) -> bool:
+    return a == pytest.approx(b, rel=1e-9, abs=1e-9, nan_ok=True)
+
+
+FIGURES = ("duration", "peak_dbfs", "rms_dbfs", "lufs", "clipped_samples", "clipped_ratio",
+           "full_scale_samples", "dc_offset", "silence_ratio", "noise_floor_dbfs",
+           "estimated_snr_db", "bandwidth_hz", "band_limited", "source_rates", "mirrored",
+           "band_edge_hz", "sample_step", "grid_bits")
+
+
+@pytest.mark.parametrize("sound", ["rumble", "quiet start", "zeros", "few zeros",
+                                   "zeros beside an offset", "upsampled", "interpolated", "tones",
+                                   "coarse", "finer at first", "odd steps after zeros",
+                                   "coarse but for a fade", "two levels", "the last moment"])
+def test_what_only_part_of_a_long_clip_has_counts_for_as_much_as_it_is(monkeypatch, sound):
+    """One loud part in forty does not say how far up the sound goes, nor the quiet of the
+    first ones what the floor is under the rest."""
+    n, each = 40 * SR, SR
+    hiss = 1e-3 * np.random.default_rng(0).standard_normal(n)
+    low = np.fft.irfft(np.fft.rfft(hiss) * (np.fft.rfftfreq(n, 1 / SR) < 1500))
+    early = np.arange(n) < 3 * each
+    y = {"rumble": hiss + 250 * low * (np.arange(n) // each == 20),
+         "quiet start": np.where(early, hiss, 100 * hiss),
+         "zeros": np.where(np.arange(n) < 5 * each, 0, 50 * hiss),
+         "few zeros": np.where(early, 0, 50 * hiss),
+         "zeros beside an offset": np.where(early, 0, 0.05 + 10 * hiss),
+         "upsampled": kudio.resample(100 * hiss[::2], SR // 2, SR)[:n],
+         "interpolated": np.interp(np.arange(n), np.arange(0, n, 2), 200 * low[::2]),
+         "coarse": np.where(np.arange(n) % 5000, np.round(200 * hiss * 512) / 512 + 2 ** -12, 1),
+         "finer at first": np.round(200 * hiss * 512) / 512 + early * (hiss > 0) * 2 ** -12,
+         "tones": 0.1 * sum(np.sin(2 * np.pi * f * np.arange(n) / SR) for f in (50, 100, 440)),
+         "odd steps after zeros": np.where(early, 0, (2 * np.round(50 * hiss * 512) + 1) / 512),
+         "the last moment": np.where(np.arange(n) < n - 3000, 0, 50 * hiss),
+         "coarse but for a fade": np.where(early, 50 * hiss, np.round(200 * hiss * 512) / 512),
+         "two levels": np.where(hiss > 0, 0.25, -0.25)}[sound].astype(np.float32)
+    whole = measure(y, SR)
+    monkeypatch.setattr(measure_module, "WHOLE_SAMPLES", each)
+    monkeypatch.setattr(measure_module, "PART_SAMPLES", each)
+    long = measure(y, SR)
+    for name in FIGURES:
+        assert _alike(getattr(long.report, name), getattr(whole.report, name)), name
+    assert whole.report.band_limited == (sound in ("upsampled", "interpolated", "tones"))
+    assert (whole.report.sample_step > 0) == (
+        sound in ("coarse", "finer at first", "odd steps after zeros"))
+    assert long.report.problems() == whole.report.problems()
+    if sound == "rumble":               # and alone it does stop there
+        assert kudio.audio_report(y[20 * each:21 * each], SR).band_limited
+
+
+def test_the_hum_of_a_machine_is_not_upsampled_in_a_long_clip(monkeypatch):
+    """160 harmonics of 50 Hz, and nothing above them but hiss. They are eight bins apart, and
+    what is between them says that it goes on."""
+    sr, rng = 48000, np.random.default_rng(0)
+    t = np.arange(sr) / sr
+    second = sum(0.003 * np.cos(2 * np.pi * 50 * k * t + rng.uniform(0, 2 * np.pi))
+                 for k in range(1, 161))
+    y = (np.tile(second, 20) + 6e-5 * rng.standard_normal(20 * sr)).astype(np.float32)
+    whole = measure(y, sr).report
+    monkeypatch.setattr(measure_module, "WHOLE_SAMPLES", sr)
+    monkeypatch.setattr(measure_module, "PART_SAMPLES", sr)
+    long = measure(y, sr).report
+    assert not whole.band_limited and not long.band_limited
+    assert long.problems() == whole.problems()
+
+
+@pytest.mark.parametrize("n", [177_777, 200_003, 123_457])
+def test_an_offset_alone_is_silence_however_long(monkeypatch, n):
+    """As a sensor gives that nothing is connected to."""
+    y = np.full(n, 0.02, np.float32)
+    monkeypatch.setattr(measure_module, "WHOLE_SAMPLES", 50_000)
+    monkeypatch.setattr(measure_module, "PART_SAMPLES", 50_000)
+    report = measure(y, SR).report
+    assert report.silence_ratio == 1 and report.noise_floor_dbfs == -np.inf
+    assert report.problems() == kudio.audio_report(y, SR).problems()
+
+
+def test_a_run_at_full_scale_longer_than_a_part_leaves_none_empty(monkeypatch):
+    y = varying()
+    y[len(y) // 2:len(y) // 2 + 12_000] = 1.0
+    whole = measure(y, SR).report
+    monkeypatch.setattr(measure_module, "WHOLE_SAMPLES", SR)
+    monkeypatch.setattr(measure_module, "PART_SAMPLES", 5_000)
+    assert measure(y, SR).report.clipped_samples == whole.clipped_samples >= 12_000
+
+
+@pytest.mark.parametrize("rate", [8000, 11025, 44100])
+@pytest.mark.parametrize("sound", ["take", "clipped", "drifting", "silent", "quiet"])
+def test_a_long_clip_measures_in_parts_as_it_does_whole(monkeypatch, sound, rate):
+    """The Levels box has the same figures and lines, however long the clip is."""
+    t = np.arange(round(rate * 20.3)) / rate
+    y = np.sin(2 * np.pi * 47 * t) * np.where(t % 4.0 < 2.0, 1.0, 0.2) + noise(len(t)) / 100
+    y = {"take": 0.5 * y, "clipped": np.clip(8 * y, -1, 1), "drifting": 0.01 + t / 50 * y,
+         "silent": 0 * y, "quiet": 1e-5 * y}[sound].astype(np.float32)
+    whole = measure(y, rate)
+    parts = []
+    report = kudio.audio_report
+    monkeypatch.setattr(kudio, "audio_report", lambda y, sr: parts.append(len(y)) or report(y, sr))
+    monkeypatch.setattr(measure_module, "WHOLE_SAMPLES", 6 * rate)
+    monkeypatch.setattr(measure_module, "PART_SAMPLES", round(4.1 * rate))
+    long = measure(y, rate)
+    *parts, asked = parts               # the last one is for where the content stops
+    assert sum(parts) == len(y) and len(parts) == 5 and asked < 10_000
+    for name in FIGURES:
+        assert _alike(getattr(long.report, name), getattr(whole.report, name)), name
+    assert _alike(long.true_peak_db, whole.true_peak_db) and _alike(long.range_lu, whole.range_lu)
+    assert np.array_equal(long.curve.times, whole.curve.times)
+    assert np.allclose(long.curve.lufs, whole.curve.lufs, rtol=0, atol=1e-6)
+    assert long.report.problems() == whole.report.problems()
+
+
+def test_a_clipped_run_across_two_parts_is_counted_once(monkeypatch):
+    y = varying()
+    y[len(y) // 2 - 2:len(y) // 2 + 2] = 1.0
+    whole = measure(y, SR).report.clipped_samples
+    monkeypatch.setattr(measure_module, "WHOLE_SAMPLES", len(y) // 2)
+    monkeypatch.setattr(measure_module, "PART_SAMPLES", len(y) // 2)
+    assert measure(y, SR).report.clipped_samples == whole == 4
+
+
+def test_one_broken_sample_in_a_long_clip_leaves_no_figures(monkeypatch):
+    y = varying()
+    y[[100, -5]] = np.nan, np.inf
+    with pytest.warns(UserWarning, match="not finite"):
+        whole = measure(y, SR)
+        monkeypatch.setattr(measure_module, "WHOLE_SAMPLES", 3 * SR)
+        monkeypatch.setattr(measure_module, "PART_SAMPLES", 4 * SR)
+        long = measure(y, SR)
+    assert long.report.problems() == whole.report.problems()
+    assert "2 samples are not finite" in long.report.problems()[0]
+    assert np.isnan([long.report.peak_dbfs, long.report.lufs, long.true_peak_db, long.range_lu]).all()
+    assert long.curve is None and long.report.duration == whole.report.duration
+
+
 # ------------------------------------------------------------------ readout
 
 def test_the_readout_shows_true_peak_and_range(page, studio, take):
@@ -977,10 +1112,12 @@ def test_new_audio_replaces_the_curve_rather_than_keeping_it(page, studio, take,
     try:
         meanwhile = page.run("""
             await until(() => asked.filter((name) => name === "levels").length === 2);
-            return plots.wave.loudness;""")
+            return [plots.wave.loudness, $("lv-loudness").textContent,
+                    $("lv-problems").children.length];""")
     finally:
         gate.set()
-    assert meanwhile is None                  # not the last clip's curve over this one
+    # not the last clip's curve over this one, nor its figures
+    assert meanwhile == [None, "—", 0]
 
     curve, box = page.run("""
         await until(() => $("loudness-wrap").title.includes("shorter than"));
@@ -988,6 +1125,22 @@ def test_new_audio_replaces_the_curve_rather_than_keeping_it(page, studio, take,
     assert curve is None
     assert box is True
     assert studio.call("levels")["curve"] is None
+
+
+def test_a_clip_that_could_not_be_measured_has_no_figures(page, studio, take, monkeypatch):
+    """An edit keeps those of the clip before it until its own are there, and these never come."""
+    studio.call("open_files", [[take]])
+    page.run("await until(() => $(\"lv-problems\").children.length > 0);")
+
+    def none_left(y, sr):
+        raise MemoryError("Unable to allocate 513. MiB for an array")
+    monkeypatch.setattr(studio_module, "measure", none_left)
+    studio.session.set_audio(studio.session.y * 0.5, SR, undo_label="gain", keep_original=True)
+    said = page.run("""
+        await until(() => answered.filter((name) => name === "levels").length === 2);
+        return [$("status").textContent, $("lv-loudness").textContent,
+                $("lv-problems").children.length];""")
+    assert said == ["There was not enough memory for this.", "—", 0]
 
 
 def test_a_live_take_drops_the_curve(page, studio, take):

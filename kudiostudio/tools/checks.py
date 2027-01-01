@@ -26,8 +26,8 @@ import os
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import (Any, BinaryIO, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set,
-                    Tuple, Union)
+from typing import (Any, BinaryIO, Callable, Collection, Dict, Iterator, List, Mapping, Optional,
+                    Sequence, Set, Tuple, Union)
 
 import numpy as np
 import soundfile as sf
@@ -601,7 +601,8 @@ class Results:
 def run_checks(files: Sequence[str], checks: Sequence[Check], *,
                progress: Optional[Callable[[str, float, int, str], None]] = None,
                stop: Callable[[], bool] = lambda: False,
-               each: Callable[[Checked], None] = lambda checked: None) -> Results:
+               each: Callable[[Checked], None] = lambda checked: None,
+               told: Collection[str] = ()) -> Results:
     """Every file of *files*, in order, by *checks*, which are made anew for
     each run. *progress* gets the title of the check that compares the files,
     or "" while they are read, how many are done, of how many, and a file's
@@ -609,7 +610,8 @@ def run_checks(files: Sequence[str], checks: Sequence[Check], *,
     was read: 2.4 is two files and 40% of the third. *each* gets every file once it was
     read, before the checks that compare the files have their say. After *stop* says so, what
     was finished by then comes back. A file or a check that fails is a line of
-    the result and does not end the run.
+    the result and does not end the run. A check that cannot run leaves every file in doubt,
+    unless its code is in *told*: then whoever ticked it knew.
 
     :raises ValueError: for a check that has had its run."""
     for check in checks:
@@ -638,7 +640,7 @@ def run_checks(files: Sequence[str], checks: Sequence[Check], *,
                 lacking = check.missing(len(files))
                 if lacking:
                     out.about[check.code] = _no_answer(check, "missing", lacking)
-                    if lacking != NEEDS[TWO_FILES]:
+                    if lacking != NEEDS[TWO_FILES] and check.code not in told:
                         undone[check.code] = out.about[check.code]
                     continue
                 said = check.begin(files, halt)

@@ -47,7 +47,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import numpy as np
 
-from kudiostudio import theme
+from kudiostudio import i18n, theme
 from kudiostudio.shapes import SHAPES
 from kudiostudio.web.options import SPECTRUM_MAPS
 from kudiostudio.web.studio import Studio
@@ -315,8 +315,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._refuse(HTTPStatus.BAD_REQUEST, f"{type(e).__name__}: {e}")
         except Exception as e:  # noqa: BLE001 - the page shows it; the server lives
             log.exception("command %s failed", name)
-            return self._json(HTTPStatus.OK, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+            return self._json(HTTPStatus.OK, {"ok": False, "error": self._said(e)})
         return self._json(HTTPStatus.OK, {"ok": True, "result": result})
+
+    def _said(self, error: Exception) -> str:
+        """*error* for the page. How many MiB numpy could not have, and for an array of which
+        shape, is for the log."""
+        if isinstance(error, MemoryError):
+            return i18n.translate("There was not enough memory for this.",
+                                  self.server.studio.language)
+        return f"{type(error).__name__}: {error}"
 
     # ------------------------------------------------------------ static
 
@@ -403,7 +411,7 @@ class Handler(BaseHTTPRequestHandler):
             img, version = plotted.image()
         except Exception as e:  # noqa: BLE001 - a view kudio cannot make
             log.warning("analysis failed: %s", e)
-            return self._refuse(HTTPStatus.UNPROCESSABLE_ENTITY, f"{type(e).__name__}: {e}")
+            return self._refuse(HTTPStatus.UNPROCESSABLE_ENTITY, self._said(e))
         if img is None:
             return self._send(HTTPStatus.OK, b"", "application/octet-stream",
                               {"X-Kudio-Version": str(version), "X-Kudio-Kind": "empty"})

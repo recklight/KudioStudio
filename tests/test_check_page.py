@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -773,7 +774,7 @@ def test_what_runs_is_what_is_ticked_as_it_is_set(page, studio, rec, called):
         runs.dispatch("change");
         click("Start checking");
         await until(() => !$("check-results").hidden);""")
-    ((setup, _),) = called("survey.run")
+    ((setup, *_),) = called("survey.run")
     assert list(setup["checks"]) == ["level", "dropouts", "tones"]
     assert setup["checks"]["level"]["settings"]["clip_run"] == "2"
 
@@ -942,7 +943,7 @@ def test_what_was_filled_in_just_before_the_start_is_checked_as_well(page, studi
         click("Start checking");
         await until(() => !$("check-results").hidden);
         return $("check-run").textContent;""")
-    ((setup, _),) = called("survey.run")
+    ((setup, *_),) = called("survey.run")
     assert setup["checks"]["format"]["settings"]["channels"] == 2
     assert "5 checks: " in ran and "Recording format" in ran
     assert list(setup["checks"]) == ["level", "dropouts", "format", "tones", "repeats"]
@@ -1007,7 +1008,7 @@ def test_two_files_are_not_missed_before_the_list_is_there(page, studio, rec, ca
                 click("Start checking");""")
     go.set()
     page.run("""await until(() => !$("check-results").hidden);""")
-    ((setup, _),) = called("survey.run")
+    ((setup, *_),) = called("survey.run")
     assert "join" in setup["checks"]
 
 
@@ -1111,14 +1112,14 @@ def test_a_run_shows_how_far_it_is_and_can_be_stopped(page, studio, rec, monkeyp
     drop(page, studio, rec)
     began, go, run = threading.Event(), threading.Event(), survey_page.run_checks
 
-    def slow(files, checks, progress, stop, each):
+    def slow(files, checks, progress, stop, each, **more):
         class Of:
             verdict = staticmethod(lambda verdicts: "look")
         each(Of), each(Of)
         progress("", 2.4, 5, "3_good.wav")
         began.set()
         assert go.wait(20)
-        return run(files, checks, progress=progress, stop=stop, each=each)
+        return run(files, checks, progress=progress, stop=stop, each=each, **more)
     monkeypatch.setattr(survey_page, "run_checks", slow)
     page.run("""click("Start checking");""")
     assert began.wait(20)
@@ -1169,6 +1170,418 @@ def test_how_long_a_run_will_take_is_not_said_too_soon(page, studio, rec, monkey
     go.set()
 
 
+def part_way(monkeypatch):
+    """A run waits in its third file; gives (it has begun, let it go)."""
+    began, go, run = threading.Event(), threading.Event(), survey_page.run_checks
+
+    def wait(files, checks, progress, stop, each, **more):
+        class Of:
+            verdict = staticmethod(lambda verdicts: "look")
+        each(Of), each(Of)
+        progress("", 2.4, 5, "3_good.wav")
+        began.set()
+        assert go.wait(20)
+        return run(files, checks, progress=progress, stop=stop, each=each, **more)
+    monkeypatch.setattr(survey_page, "run_checks", wait)
+    return began, go
+
+
+def test_a_page_that_is_loaded_again_shows_the_run_that_is_on(begin, studio, rec, called,
+                                                              monkeypatch):
+    """What it is of, how far it is, since when, and that it is saved at the end. Another folder
+    has been chosen since."""
+    out, other = rec.parent / "out", rec.parent / "next"
+    out.mkdir()
+    write(other / "a.wav", noise(1))
+    page = begin()
+    drop(page, studio, rec)
+    began, go = part_way(monkeypatch)
+    page.run("""
+        unfold("outputs");
+        const box = labelled("Figures of every file, and of each folder (CSV)").children[0];
+        box.checked = true;
+        box.dispatch("change");
+        click("Browse…");
+        await answer(out);
+        click("Start checking");""", out=str(out))
+    assert began.wait(20)
+    studio.events.publish("dropped", paths=[str(other)], unplaced=[], folders=[str(other)])
+    page.run("""await until(() => $("check-start").textContent.includes("1 recording"));""")
+    studio.panel("survey")._since -= 90
+    page.run("""unfold("dropouts");""" + COUNTS_AS + """
+        await until(() => answered.includes("survey.judge"));""",
+             label=KINDS["dropouts.gap"].label)
+    page.close()
+    page = begin()
+    page.run("""await until(() => answered.includes("survey.describe"));""")
+    page.catch_up(studio)
+    shown = page.run("""const run = $("check-run");
+        return [run.hidden, named(run, "run-count")[0].textContent, named(run, "run-now")[0].textContent,
+                named(run, "check-fill")[0].style.width, named(run, "run-found")[0].hidden,
+                named(run, "run-time")[0].children[0].textContent, run.textContent];""")
+    assert shown[:5] == [False, "File 3 of 5", "3_good.wav", "48%", False]
+    assert shown[5] == "So far 2 min"
+    for words in (f"Checking {rec}", "4 checks: Level and quality; Dropouts and silent",
+                  "2 worth a look", f"Saved in {out} at the end."):
+        assert words in shown[6]
+    go.set()
+    page.run("""await until(() => !$("check-results").hidden && $("found-saved").textContent);""")
+    assert called("survey.save") == [[str(out), ["csv"]]] and list(out.iterdir())
+    # and the next one is set as this one was
+    assert str(out) in page.run("""$("found-again").dispatch("click");
+                                   return $("check-start").textContent;""")
+    assert page.run("""
+        unfold("dropouts");
+        return [...$("check-start").within()].filter((e) => e.tagName === "SELECT")
+          .some((e) => e.value === "unusable");""")
+
+
+def test_a_page_that_is_loaded_again_hears_the_end_of_the_run(begin, studio, rec, monkeypatch):
+    """Also where the page of the checks was not opened since: the window has a file open."""
+    studio.call("open_files", [[str(rec / "3_good.wav")]])
+    studio.call("survey.choose", ["folder", [str(rec)]])
+    began, go = part_way(monkeypatch)
+    studio.call("survey.run", [checkset.standard()])
+    assert began.wait(20)
+    page = begin()
+    page.catch_up(studio)
+    on = """return [$("app").dataset.page, $("status-busy").textContent,
+                    $("status-dot").names.has("busy")];"""
+    assert page.run(on) == ["edit", "Checking 5 files …", True]
+    go.set()
+    page.run("""await until(() => $("status").textContent.startsWith("The check is done: "));""")
+    assert page.run(on) == ["edit", "", False]
+
+
+def test_a_page_that_is_loaded_as_the_run_ends_shows_what_it_came_to(begin, studio, rec,
+                                                                      monkeypatch):
+    """The results are there then, and its job is still on."""
+    studio.call("survey.choose", ["folder", [str(rec)]])
+    panel, over, go = studio.panel("survey"), threading.Event(), threading.Event()
+    start = panel.start_job
+
+    def held(label, work, on_done, **more):
+        def done(came_to):
+            after = on_done(came_to)
+            studio.lock.release()
+            try:
+                over.set()
+                assert go.wait(20)
+            finally:
+                studio.lock.acquire()
+            return after
+        return start(label, work, on_done=done, **more)
+    monkeypatch.setattr(panel, "start_job", held)
+    studio.call("survey.run", [checkset.standard()])
+    assert over.wait(20)
+    page = begin()
+    page.run("""await until(() => !$("check-run").hidden);""")
+    go.set()
+    page.run("""await until(() => !$("check-results").hidden && lines().length);""")
+
+
+@pytest.mark.parametrize("name", ["state", "first_page"])
+def test_a_run_that_ends_while_the_page_is_loaded_is_over(begin, studio, rec, monkeypatch, name):
+    """The page hears that it has ended before it has the answer that it is on."""
+    studio.call("survey.choose", ["folder", [str(rec)]])
+    began, go = part_way(monkeypatch)
+    studio.call("survey.run", [checkset.standard()])
+    assert began.wait(20)
+    ask = studio.commands[name]
+
+    def late():
+        answer = ask()
+        go.set()
+        studio.lock.release()
+        try:
+            assert studio.jobs.wait(20)
+            time.sleep(0.5)                     # the page hears of it
+        finally:
+            studio.lock.acquire()
+        return answer
+    monkeypatch.setitem(studio.commands, name, late)
+    page = begin()
+    page.run("""await until(() => !$("check-results").hidden && lines().length);""")
+    assert page.run("""return [$("status-busy").textContent,
+                               $("status-dot").names.has("busy")];""") == ["", False]
+
+
+@pytest.mark.parametrize("name, stopped", [
+    ("edit", ""), ("check", ""), ("check", "listing"), ("edit", "listing"), ("check", "checking")])
+def test_a_run_that_ends_with_no_page_there_is_told_to_the_next(begin, studio, rec, called,
+                                                                monkeypatch, name, stopped):
+    """And what was to be saved then is saved now, but not after Stop. One that came while the
+    files were still listed leaves no results."""
+    out = rec.parent / "out"
+    out.mkdir()
+    if name == "edit":
+        studio.call("open_files", [[str(rec / "3_good.wav")]])
+    studio.call("survey.choose", ["folder", [str(rec)]])
+    setup = {**checkset.standard(), "outputs": ["csv"]}
+    setup["checks"] = {**setup["checks"], "changed": {"settings": {}}}      # without a list
+    if stopped:
+        began, go = {"listing": slow_source, "checking": part_way}[stopped](monkeypatch)
+    studio.call("survey.run", [setup, ["changed"], str(out)])
+    if stopped:
+        assert began.wait(20)
+        studio.call("survey.stop")
+        go.set()
+    assert studio.jobs.wait(20)
+    page = begin()
+    if stopped:
+        where, said = ("found-saved", NOT_SAVED) if stopped == "checking" else (
+            "status" if name == "edit" else "check-start", "Stopped before the first file, so "
+            "there are no results and nothing was saved.")
+        page.run("""await until(() => $(where).textContent.includes(said));""", where=where,
+                 said=said)
+        page.catch_up(studio)
+        assert not called("survey.save")
+        assert page.run("""return [$("app").dataset.page, $("check-results").hidden];""") == [
+            name, stopped == "listing"]
+        return
+    page.run("""await until(() => $("found-saved").textContent);""")
+    assert called("survey.save") == [[str(out), ["csv"]]] and list(out.iterdir())
+    if name == "edit":
+        said = page.run("""return $("status").textContent;""")
+        assert said.startswith("The check is done: ") and said.endswith("; 1 check not run.")
+    # no file is in doubt for the check that had no list
+    assert "1 passed" in page.run("""return $("found-title").textContent;""")
+    page.close()
+    begin().run("""await until(() => $("app").dataset.page && $("status").textContent);""")
+    assert len(called("survey.save")) == 1
+
+
+#: figures of every file are to be saved in *out*
+TO_SAVE = """
+        const csv = "Figures of every file, and of each folder (CSV)";
+        if (!labelled(csv)) unfold("outputs");
+        const box = labelled(csv).children[0];
+        if (!box.checked) { box.checked = true; box.dispatch("change"); }
+        click("Browse…");
+        await answer(out);
+"""
+SAVED = """await until(() => $("found-saved").textContent); return $("found-saved").textContent;"""
+
+
+def saved_as(folder, name):
+    """The result of the file called *name* in the figures that were saved in *folder*."""
+    with open(folder / "survey.csv", encoding="utf-8-sig", newline="") as f:
+        return next(r["verdict"] for r in csv.DictReader(f) if Path(r["path"]).name == name)
+
+
+@pytest.mark.parametrize("then", ["elsewhere", "nowhere"])
+def test_what_is_ticked_during_the_run_is_for_the_next(page, studio, rec, called, monkeypatch,
+                                                       then):
+    """The one that is on saves what was ticked when it was begun, in the folder of then."""
+    out, other = rec.parent / "out", rec.parent / "next"
+    out.mkdir(), other.mkdir()
+    write(other / "a.wav", noise(1))
+    drop(page, studio, rec)
+    began, go = slow(monkeypatch, "run_checks")
+    page.run(TO_SAVE + """click("Start checking");""", out=str(out))
+    assert began.wait(20)
+    studio.events.publish("dropped", paths=[str(other)], unplaced=[], folders=[str(other)])
+    page.run("""await until(() => $("check-start").textContent.includes("1 recording"));""")
+    page.run(TO_SAVE if then == "elsewhere" else """
+        const box = labelled("Figures of every file, and of each folder (CSV)").children[0];
+        box.checked = false;
+        box.dispatch("change");""", out=str(other))
+    go.set()
+    assert f"Saved in {out}" in page.run(SAVED)
+    assert called("survey.save") == [[str(out), ["csv"]]] and len([*other.iterdir()]) == 1
+    # and that is still what the next one will do
+    assert page.run("""$("found-again").dispatch("click");
+                       return labelled("Figures of every file, and of each folder (CSV)")
+                         .children[0].checked;""") == (then == "elsewhere")
+
+
+def test_a_run_that_is_begun_twice_over_a_reload_is_saved(begin, studio, rec, called, monkeypatch):
+    """The first one waited until its folder was listed, and the new page could not know."""
+    out = rec.parent / "out"
+    out.mkdir()
+    page = begin()
+    drop(page, studio, rec)
+    page.run(TO_SAVE, out=str(out))
+    listing, listed = slow_source(monkeypatch)
+    studio.events.publish("dropped", paths=[str(rec)], unplaced=[], folders=[str(rec)])
+    assert listing.wait(20)
+    began, go = part_way(monkeypatch)
+    run = studio.commands["survey.run"]
+
+    def in_order(setup, lacking, save_to):
+        if not save_to:                         # the second one, that has nothing ticked
+            studio.lock.release()
+            try:
+                assert began.wait(20)
+            finally:
+                studio.lock.acquire()
+        return run(setup, lacking, save_to)
+    monkeypatch.setitem(studio.commands, "survey.run", in_order)
+
+    def start(page, n):
+        page.run("""await until(() => labelled("Start checking")?.disabled === false);
+                    click("Start checking");""")
+        until_there = time.monotonic() + 20
+        while len(called("survey.run")) < n:
+            assert time.monotonic() < until_there
+            time.sleep(0.01)
+    start(page, 1)
+    page.close()
+    page = begin()
+    studio.events.publish("dropped", paths=[str(rec)], unplaced=[], folders=[str(rec)])
+    page.run("""await until(() => $("check-start").textContent.includes("Listing the files"));""")
+    start(page, 2)
+    listed.set()
+    page.run("""await until(() => answered.includes("survey.run"));""")
+    assert f"Saved in {out} at the end." in page.run("""return $("check-run").textContent;""")
+    # what a finding counts as from now on goes for the one that is on
+    other = rec.parent / "next"
+    write(other / "a.wav", noise(1))
+    studio.events.publish("dropped", paths=[str(other)], unplaced=[], folders=[str(other)])
+    page.run("""await until(() => $("check-start").textContent.includes("1 recording"));
+                unfold("dropouts");""" + COUNTS_AS + """
+                await until(() => answered.includes("survey.judge"));""",
+             label=KINDS["dropouts.gap"].label)
+    go.set()
+    assert f"Saved in {out}" in page.run(SAVED)
+    assert called("survey.save") == [[str(out), ["csv"]]]
+    assert saved_as(out, "2_holes.wav") == "unusable"
+
+
+def test_a_page_that_asks_too_late_leaves_the_next_run_what_it_has(page, studio, rec, called,
+                                                                   monkeypatch):
+    """It heard that the one before is over when this one had begun."""
+    out = rec.parent / "out"
+    out.mkdir()
+    drop(page, studio, rec)
+    began, go = part_way(monkeypatch)
+    page.run(TO_SAVE + """click("Start checking");""", out=str(out))
+    assert began.wait(20)
+    assert studio.call("survey.hand_over") == {"asked": None}
+    go.set()
+    assert f"Saved in {out}" in page.run(SAVED)
+    assert called("survey.save") == [[str(out), ["csv"]]]
+
+
+def test_with_two_pages_open_the_results_are_saved_once(begin, studio, rec, called, monkeypatch):
+    """Both show them, and say what was saved. What a finding counts as was changed on the one
+    that began it, and what the other one is set to save is left alone."""
+    out, other = rec.parent / "out", rec.parent / "other"
+    out.mkdir(), other.mkdir()
+    one = begin()
+    drop(one, studio, rec)
+    two = begin()
+    two.run("""$("page-check").dispatch("click");""" + TO_SAVE, out=str(other))
+    began, go = slow(monkeypatch, "run_checks")
+    one.run(TO_SAVE + """unfold("dropouts"); click("Start checking");""", out=str(out))
+    assert began.wait(20)
+    one.run(COUNTS_AS + """await until(() => answered.includes("survey.judge"));""",
+            label=KINDS["dropouts.gap"].label)
+    go.set()
+    for page in (two, one):
+        assert f"Saved in {out}" in page.run(SAVED)
+        page.run("""await until(() => lines().length);""")
+        assert "2 not usable" in page.run("""return $("found-title").textContent;""")
+    assert called("survey.save") == [[str(out), ["csv"]]]
+    assert sorted(p.name for p in out.iterdir()) == ["survey.csv", "survey_folders.csv"]
+    assert saved_as(out, "2_holes.wav") == "unusable"
+    assert str(other) in two.run("""$("found-again").dispatch("click");
+                                    return $("check-start").textContent;""")
+
+
+def test_the_end_of_a_run_is_told_once(begin, studio, rec):
+    """Its event can be on the way still to a page that has asked and was told."""
+    out = rec.parent / "out"
+    out.mkdir()
+    studio.call("survey.choose", ["folder", [str(rec)]])
+    studio.call("survey.run", [{**checkset.standard(), "outputs": ["csv"]}, [], str(out)])
+    assert studio.jobs.wait(20)
+    panel = studio.panel("survey")
+    event = panel.info()
+    page = begin()
+    said = page.run(SAVED)
+    panel.publish(info=event)
+    page.catch_up(studio)
+    assert page.run("""return $("found-saved").textContent;""") == said
+
+
+def test_files_that_could_not_be_saved_are_told_on_the_other_page_too(page, studio, rec,
+                                                                      monkeypatch):
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(Report, "save", full)
+    drop(page, studio, rec)
+    began, go = slow(monkeypatch, "run_checks")
+    page.run(TO_SAVE + """click("Start checking");""", out=str(rec))
+    assert began.wait(20)
+    page.run("""$("page-edit").dispatch("click");""")
+    go.set()
+    page.run("""await until(() => $("status").textContent
+                                  === "It could not be saved in that folder.");""")
+
+
+@pytest.mark.parametrize("name", ["check", "edit"])
+def test_a_page_that_is_loaded_before_the_run_is_on_hears_of_it(begin, studio, rec, called,
+                                                                 monkeypatch, name):
+    """The run waits until what was chosen is listed."""
+    if name == "edit":
+        studio.call("open_files", [[str(rec / "3_good.wav")]])
+    page = begin()
+    page.run("""$("page-check").dispatch("click");
+                await until(() => answered.includes("survey.describe"));""")
+    listing, listed = slow_source(monkeypatch)
+    studio.events.publish("dropped", paths=[str(rec)], unplaced=[], folders=[str(rec)])
+    assert listing.wait(20)
+    page.run("""await until(() => labelled("Start checking")?.disabled === false);
+                click("Start checking");
+                await until(() => asked.includes("survey.run"));""")
+    began, go = part_way(monkeypatch)
+    until_there = time.monotonic() + 20
+    while not called("survey.run"):
+        assert time.monotonic() < until_there
+        time.sleep(0.01)
+    page.close()
+    page = begin()
+    page.run("""await until(() => $("app").dataset.page === name && $("status").textContent);""",
+             name=name)
+    listed.set()
+    assert began.wait(20)
+    page.catch_up(studio)
+    if name == "check":
+        page.run("""await until(() => !$("check-run").hidden);""")
+        go.set()
+        page.run("""await until(() => !$("check-results").hidden && lines().length);""")
+    else:                           # and where it is over before the page of the checks is seen
+        go.set()
+        page.run("""await until(() => $("status").textContent.startsWith("The check is done: "));""")
+
+
+def test_a_page_that_is_loaded_again_says_what_became_of_the_files(begin, studio, rec, monkeypatch,
+                                                                   tmp_path):
+    """They were being saved."""
+    studio.call("open_files", [[str(rec / "3_good.wav")]])
+    studio.call("survey.choose", ["folder", [str(rec)]])
+    studio.call("survey.run", [checkset.standard()])
+    assert studio.jobs.wait(20)
+    began, go = threading.Event(), threading.Event()
+
+    def full(*a, **k):
+        began.set()
+        assert go.wait(20)
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(Report, "save", full)
+    studio.call("survey.save", [str(tmp_path), ["csv"]])
+    assert began.wait(20)
+    page = begin()
+    page.run("""await until(() => answered.includes("survey.describe"));""")
+    page.catch_up(studio)
+    page.run("""$("page-check").dispatch("click");
+                await until(() => $("found-busy").textContent.includes("Saving the results"));""")
+    go.set()
+    page.run("""await until(() => $("found-saved").textContent
+                                  === "It could not be saved in that folder.");""")
+
+
 def test_where_the_run_was_begun_from_is_free_for_the_next(page, studio, rec, monkeypatch):
     """Another folder can be chosen while it is on, and it can still be stopped from there."""
     drop(page, studio, rec)
@@ -1198,7 +1611,8 @@ def test_the_page_begins_as_it_was_set_the_last_time(begin, studio, rec, called)
     page.run("""const box = boxOf("Level and quality");
                 box.checked = false;
                 box.dispatch("change");""")
-    page.run("""click("Start checking"); await until(() => !$("check-results").hidden);""")
+    page.run("""click("Start checking");
+                await until(() => !$("check-results").hidden && lines().length);""")
     studio.panel("survey")._report = None                   # as when the window opens anew
     page = begin()
     page.run("""await until(() => answered.includes("survey.missing"));""")
@@ -1211,6 +1625,9 @@ def test_the_page_begins_as_it_was_set_the_last_time(begin, studio, rec, called)
     assert said not in page.run("""return $("check-start").textContent;""")
     # what is kept changes with the next run, and not before
     assert "level" not in studio.prefs.get("checks")["checks"]
+
+
+NOT_SAVED = "Stopped, so the files that were ticked were not saved."
 
 
 @pytest.mark.parametrize("stopped", [False, True])
@@ -1239,7 +1656,15 @@ def test_what_was_ticked_is_saved_when_the_run_is_over(page, studio, rec, called
     if stopped:
         page.run("""await until(() => answered.includes("survey.rows"));""")
         page.catch_up(studio)
-        assert not called("survey.save")
+        assert not called("survey.save") and not list(out.iterdir())
+        assert page.run("""return $("found-saved").textContent;""") == NOT_SAVED
+        # until they are saved by hand
+        assert page.run("""$("found-save").dispatch("click");
+                           await until(() => document.body.children.length === 1);
+                           document.body.children[0].children[0].dispatch("submit");
+                           await until(() => $("found-saved").textContent !== said);
+                           return $("found-saved").textContent;""",
+                        said=NOT_SAVED).startswith(f"Saved in {out}")
         return
     page.run("""await until(() => answered.includes("survey.save"));""")
     assert called("survey.save") == [[str(out), ["csv"]]]
@@ -1331,6 +1756,94 @@ def test_the_names_of_folders_are_not_translated(page, studio, tmp_path):
     assert f"{out}：survey.csv" in saved
 
 
+#: the check called *title* is ticked
+TICK = """const box = boxOf(title);
+          box.checked = true;
+          box.dispatch("change");"""
+
+
+def test_a_start_right_after_the_list_is_there_runs_all_that_is_ticked(page, studio, rec,
+                                                                       monkeypatch):
+    """The page has yet to hear that there are two files now, which one check needs."""
+    page.run(TICK, title="Do neighbouring files join")
+    asked, go, missing = threading.Event(), threading.Event(), recordings.Join.missing
+
+    def slow(self, files):
+        if files > 1:
+            asked.set()
+            assert go.wait(20)
+        return missing(self, files)
+    monkeypatch.setattr(recordings.Join, "missing", slow)
+    studio.events.publish("dropped", paths=[str(rec)], unplaced=[], folders=[str(rec)])
+    assert asked.wait(20)
+    said = page.run("""await until(() => labelled("Start checking")?.disabled === false);
+                       click("Start checking");
+                       await until(() => !$("check-run").hidden);
+                       return $("check-run").textContent;""")
+    assert "5 checks: " in said and "Do neighbouring files join" in said
+    go.set()
+    page.run("""await until(() => !$("check-results").hidden && lines().length);""")
+    assert "5 checks" in page.run("""return $("found-run").textContent;""")
+    assert any("Nothing was compared: no two files" in line for line in page.run(SHOWN))
+
+
+def test_what_was_ticked_and_did_not_run_is_in_the_results(page, studio, rec, tmp_path):
+    """With one file there is nothing to join. It is no fault of the file, which has passed."""
+    page.run(TICK, title="Do neighbouring files join")
+    write(tmp_path / "one" / "a.wav", noise(20, 1, 3))
+    check(page, studio, tmp_path / "one")
+    assert page.run(SHOWN)[0].startswith(
+        "Cannot tellNot run: Do neighbouring files joinNeeds at least two files.")
+    assert page.run("""return $("found-title").textContent;""") == "1 passed"
+    run = """return $("found-run").textContent;"""
+    assert "1 file checked; 4 checks; 1 check not run;" in page.run(run)
+    # nor is there a way to start with that alone
+    assert page.run("""
+        $("found-again").dispatch("click");
+        for (const [code, title] of titles) {
+          const box = boxOf(title);
+          box.checked = false;
+          box.dispatch("change");
+        }
+        const button = labelled("Start checking");
+        return [boxOf("Do neighbouring files join").checked, button.disabled,
+                $("check-go").textContent.includes("Needs at least two files.")];""", titles=[
+            (c.code, c.title) for c in recordings.CHECKS if c.on]) == [True, True, True]
+    # without the tick it is not missed any more
+    page.run("""const joins = boxOf("Do neighbouring files join");
+                const enabled = !joins.disabled;
+                joins.checked = false;
+                joins.dispatch("change");
+                await until(() => joins.disabled && enabled);""" + TICK
+             + """click("Start checking");
+                  await until(() => !$("check-results").hidden);""", title="Steady tones and hum")
+    page.catch_up(studio)
+    assert "1 file checked; 1 check; took" in page.run(run)
+
+
+def test_the_figures_of_files_that_were_not_checked(page, studio, rec, tmp_path):
+    """There are none, and the page says of which files, and why: also where all of it does
+    not fit on the line."""
+    page.run("""for (const box of $("check-start").within()) {
+                  if (box.type === "checkbox" && box.checked) { box.checked = false; box.dispatch("change"); }
+                }""" + TICK, title="Do neighbouring files join")
+    for name in "ab":                   # neither has another one beside it
+        write(tmp_path / "two" / name / "1.wav", noise(2))
+    drop(page, studio, tmp_path / "two")
+    page.run("""click("Start checking");
+                await until(() => !$("check-results").hidden && lines().length);
+                $("found-table").dispatch("click");
+                await until(() => figures().length);""")
+    why = recordings.Join.kinds["single"].says
+    assert page.run("""return figures().map((line) => line.textContent);""") == [
+        f"a/1.wav{why}", f"b/1.wav{why}"]
+    assert page.run("""return figures()[0].children[1].title;""") == why
+    # the line above all of them has the name of the check
+    assert page.run("""$("found-list").scrollTop = 0; $("found-lines").dispatch("click");
+                       return lines()[0].textContent;""").startswith(
+        "Cannot tellDo neighbouring files join" + recordings.Join.kinds["alone"].says)
+
+
 def test_a_check_that_could_not_run_this_time_is_ticked_the_next(begin, studio, rec, called,
                                                                  tmp_path):
     """One file has no neighbours to join. That is not what was ticked, for the next start of
@@ -1352,8 +1865,8 @@ def test_a_check_that_could_not_run_this_time_is_ticked_the_next(begin, studio, 
                 await until(() => $("check-start").textContent.includes("Saved as mine.json."));
                 click("Start checking");
                 await until(() => !$("check-results").hidden);""", path=str(tmp_path / "mine"))
-    ((ran, _),) = called("survey.run")
-    assert "join" not in ran["checks"]
+    ((ran, lacking, _),) = called("survey.run")
+    assert "join" in ran["checks"] and lacking == ["join"]
     assert "join" in json.loads((tmp_path / "mine.json").read_text("utf-8"))["checks"]
     studio.panel("survey")._report = studio.panel("survey")._source = None
     page = start()
@@ -1407,8 +1920,8 @@ def test_a_set_of_checks_is_saved_and_opened(page, studio, rec, called, tmp_path
         await until(() => $("check-start").textContent.includes("Checks: 1 chosen"));
         return $("check-start").textContent;""", path=str(there))
     assert "mine.json is open." in words and "There is no check called knocks here" in words
-    page.run("""await until(() => answered.filter((a) => a === "survey.judge").length > 1);""")
-    assert called("survey.judge") == [[{}], [{"dropouts.gap": "unusable"}]]
+    page.run("""await until(() => answered.includes("survey.judge"));""")
+    assert called("survey.judge") == [[{"dropouts.gap": "unusable"}]]
     assert len(called("survey.run")) == 1
 
 
@@ -1532,6 +2045,8 @@ def test_the_table_says_which_columns_are_of_the_average(page, studio, rec):
     page.run("""$("found-again").dispatch("click");""")
     check(page, studio, rec.parent / "one")
     assert not page.run(said)
+    each = """return Boolean(labelled("Each channel on a line of its own", $("found-view")));"""
+    assert not page.run(each)
     # and with these two, which are of the average, there is no Clipped to speak of
     for i in (1, 2):
         write(rec.parent / "two" / f"take_{i}.wav", noise(2, 2, i))
@@ -1552,6 +2067,114 @@ def test_the_table_says_which_columns_are_of_the_average(page, studio, rec):
                         await until(() => figures().length);
                         return $("found-view").textContent;""")
     assert "measured on the average of the channels: Voice, Join." in words and "Clipped" not in words
+    assert not page.run(each)           # neither of them looks at one channel
+
+
+def test_the_table_has_each_channel_under_its_file(page, studio, rec):
+    """When that is ticked. It is the files that are sorted, picked and gone through."""
+    check(page, studio, rec)
+    page.run("""$("found-table").dispatch("click"); await until(() => figures().length);""")
+    tick = """const each = labelled("Each channel on a line of its own", $("found-view"));
+              each.input.checked = on;
+              each.input.dispatch("change");
+              await until(() => figures().length === n);"""
+    assert page.run("""return [figures().length, labelled("Each channel on a line of its own",
+                                   $("found-view")).input.checked];""") == [5, False]
+    page.run(tick, on=True, n=7)
+    names, picked = page.run(FIRST)
+    assert names == ["1_hot.wav", "Left channel", "Right channel", "2_holes.wav", "3_good.wav",
+                     "4_words.wav", "5_copy.wav"] and not picked
+    # it is the file that has a result
+    assert page.run("""return figures().map((line) => named(line, "mark").length);""") == [
+        1, 0, 0, 1, 1, 1, 1]
+    heads = page.run(SORT, name="Peak")
+    names, _ = page.run(FIRST)
+    at = names.index("1_hot.wav")
+    assert names[at:at + 3] == ["1_hot.wav", "Left channel", "Right channel"]
+    both, left, right = (dict(zip(heads, cells)) for cells in page.run("""
+        return figures().slice(at, at + 3).map((line) => line.children.map((e) => e.textContent));
+        """, at=at))
+    assert left["Clipped"] == both["Clipped"] != "0" == right["Clipped"]
+    assert left["Peak ▼"] == "0.0" and float(right["Peak ▼"]) < -10
+    assert [k for k, v in right.items() if v] == ["File", "Peak ▼", "Clipped"]
+    # a click on a channel is one on its file, and the arrows go from file to file
+    page.run("""figures()[at].dispatch("click");
+                await until(() => $("excerpt-name").textContent === "1_hot.wav");""", at=at + 2)
+    assert page.run(FIRST)[1] == ["1_hot.wav", "Left channel", "Right channel"]
+    assert page.run("""type("ArrowDown"); type("ArrowUp"); type("ArrowDown");
+                       return figures().filter((line) => line.names.has("picked"))
+                         .map((line) => line.children[0].textContent);""") == [names[at + 3]]
+    assert page.run("""return $("found-files").textContent;""") == (
+        "Put the 5 listed in the Files list")
+    # it stays ticked while no file has two, and in the next run
+    assert page.run("""
+        const box = () => [...$("found-view").within()].find((e) => e.tagName === "SELECT");
+        box().value = "dropouts";
+        box().dispatch("change");
+        await until(() => figures().length === 1);
+        const gone = !labelled("Each channel on a line of its own", $("found-view"));
+        box().value = "all";
+        box().dispatch("change");
+        await until(() => figures().length === 7);
+        return gone;""")
+    page.run("""$("found-again").dispatch("click");""")
+    check(page, studio, rec)
+    page.run("""$("found-table").dispatch("click"); await until(() => figures().length === 7);""")
+    page.run(tick, on=False, n=5)
+
+
+def test_the_channels_of_a_file_are_in_view_with_it(page, studio, rec, monkeypatch):
+    """And the table stays where it was when they come and go."""
+    rows = Report.rows
+
+    def many(self, which="all", column="", descending=None, channels=False):
+        got = rows(self, which, column, descending, channels)
+        first, cells = got["rows"][0], got["rows"][0]["cells"][1:]
+        got["rows"] = [{**first, "path": f"{i}", "name": f"{i}.wav", "channels": 2 + 10 * (i == 9),
+                        "cells": [f"{i}.wav", *cells],
+                        **({"each": [["", *cells]] * (2 + 10 * (i == 9))} if channels else {})}
+                       for i in range(400)]
+        return got
+    monkeypatch.setattr(Report, "rows", many)
+    check(page, studio, rec)
+    page.run("""$("found-table").dispatch("click"); await until(() => figures().length);""")
+    # 240 px are the head and seven lines and a half
+    where = """const box = () => named($("found-view"), "figure-box")[0];
+               const at = () => box().scrollTop / 28;
+               const tick = async (on) => {
+                 const { input } = labelled("Each channel on a line of its own", $("found-view"));
+                 const before = box();
+                 input.checked = on;
+                 input.dispatch("change");
+                 await until(() => box() !== before);
+                 await until(() => figures().length);
+                 return at();
+               };"""
+    seen = page.run(where + """
+        const seen = [await tick(true)];
+        for (let i = 0; i < 11; i += 1) { type("ArrowDown", { repeat: true }); seen.push(at()); }
+        type("ArrowUp", { repeat: true });
+        return [...seen, at()];""")
+    rest = 240 / 28
+    # three lines each: 0 and 1 are there from the start, and the 12 channels of 9 have no room
+    assert seen == pytest.approx([0, 0, 0, *(3 * i + 4 - rest for i in range(2, 9)), 27,
+                                  27 + 13 + 4 - rest, 27])
+    # the one that is picked is where it was, and when it is out of view the one at the top is
+    assert page.run(where + """
+        await tick(false);
+        box().scrollTop = 28 * 200;
+        box().dispatch("scroll");
+        figures().find((line) => line.textContent.startsWith("203.wav")).dispatch("click");
+        const seen = [await tick(true), await tick(false)];
+        box().scrollTop = 28 * 300 + 9;
+        seen.push(await tick(true));
+        box().scrollTop += 28;                  // the left channel of 300
+        seen.push(await tick(false));
+        box().scrollTop = 28 * 202.5;           // right under the head
+        seen.push(await tick(true));
+        box().scrollTop = 28 * 310;             // the one that is picked is far below 100
+        return [...seen, await tick(false)];""") == [
+        203 * 3 + 10 - 3, 200, 300 * 3 + 10, 300, 203 * 3 + 10 - 0.5, 100]
 
 
 def test_a_file_without_samples_has_nothing_to_play(page, studio, tmp_path):
@@ -2164,7 +2787,8 @@ def test_the_table_is_sorted_and_keeps_the_line_that_was_clicked(page, studio, r
     assert page.run(FIRST) == [names[::-1], ["2_holes.wav"]]
     assert "Peak ▼" in page.run(SORT, name="Peak")
     assert [args for args in called("survey.rows") if args[0] == "all"] == [
-        ["all", "", None], ["all", "File", None], ["all", "File", True], ["all", "Peak", None]]
+        ["all", "", None, False], ["all", "File", None, False], ["all", "File", True, False],
+        ["all", "Peak", None, False]]
     # the arrows go down the table as it is now
     names, _ = page.run(FIRST)
     after = names[names.index("2_holes.wav") + 1]
@@ -2385,6 +3009,9 @@ def test_a_verdict_that_no_file_has_any_more_gives_the_whole_table(page, studio,
     assert not info["result"]["verdicts"]["look"]
     studio.panel("survey").publish(info=info)
     page.catch_up(studio)
+    # that is no run that ends, for which the page would go back to the list
+    assert page.run("""return [$("found-list").hidden,
+                               asked.filter((a) => a === "survey.hand_over").length];""") == [True, 1]
     page.run("""$("found-table").dispatch("click"); $("found-table").dispatch("click");
                 await until(() => figures().length === 5);""")
     assert page.run("""return [...$("found-view").within()].find((e) => e.tagName === "SELECT")

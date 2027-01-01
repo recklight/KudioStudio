@@ -167,6 +167,16 @@ class SurveyPanel(WebPanel):
         self._listed.set()
         #: how far the run is that is going on
         self._at: Optional[Dict[str, Any]] = None
+        #: when its first file was begun
+        self._since: Optional[float] = None
+        #: what it is of, and what is saved where at its end, for a page that is loaded in the
+        #: middle of it. A page does the saving, and at the very end there can be none, so this
+        #: stays until it is handed to one
+        self._asked: Optional[Dict[str, Any]] = None
+        #: counts them, so a page can tell whether it has shown the end of this one
+        self._runs = 0
+        #: what the findings mean, as it was last set, also in the middle of a run
+        self._verdicts: Dict[str, str] = {}
         #: whether the results of the last one are in a file
         self._saved = False
         self._given_up = False          # the window closes over it, and has asked
@@ -183,8 +193,16 @@ class SurveyPanel(WebPanel):
         return {"busy": self.busy, "n": self._n,
                 "source": self._source.as_dict() if self._source else None,
                 "unsaved": self._unsaved(),
+                "run": {**self._asked, "verdicts": self._verdicts, "progress": self._at,
+                        "been": self._since and time.monotonic() - self._since}
+                if self._asked else None,
                 "result": {**self._report.summary(), "source": self._ran.as_dict()}
                 if self._report else None}
+
+    @property
+    def expects_page(self) -> bool:
+        """Whether a job is on, or a run has ended that no page has heard of."""
+        return self.busy or self._asked is not None
 
     def _unsaved(self) -> Optional[float]:
         """How many seconds the results took that are in no file. None when there are none, or
@@ -302,15 +320,19 @@ class SurveyPanel(WebPanel):
     # ----------------------------------------------------------------- run
 
     @command
-    def run(self, setup: Mapping[str, Any], keep: Optional[Mapping[str, Any]] = None) -> Dict:
+    def run(self, setup: Mapping[str, Any], lacking: Sequence[str] = (),
+            save_to: str = "") -> Dict:
         """Check what was chosen by *setup* (`kudiostudio.tools.checkset`), once it is
         listed; ``started`` says whether it is going. The next start of the window has the
-        checks of *keep* ticked, or those of *setup*."""
-        checks, kept = checkset.made(setup), checkset.made(keep or setup)
+        same checks ticked. *lacking* are those of them that the page has said cannot run, so
+        that is in the results and no file is in doubt for it. *save_to* is the folder that
+        the page will save the outputs of *setup* in."""
+        checks = checkset.made(setup)
         verdicts = checkset.judged(setup.get("verdicts") or {})
         started = False
         if not self.busy:               # or a Stop that was just pressed would be lost
             self._stop.clear()
+            self._verdicts = verdicts
         while not self._listed.is_set() and not self._stop.is_set():
             self._unlocked(self._listed.wait, EVERY)
         source = self._source
@@ -323,8 +345,12 @@ class SurveyPanel(WebPanel):
         elif not checks:
             self.report("Tick at least one check first.")
         else:
-            self._report = self._kept = None
-            self._at, self._saved = {"stage": "", "done": 0, "total": 0}, False
+            self._report = self._kept = self._since = None
+            self._at, self._saved = {"stage": "", "done": 0, "total": 0, "name": ""}, False
+            self._runs += 1
+            self._asked = {"number": self._runs, "source": source.as_dict(), "save_to": save_to,
+                           "outputs": list(setup.get("outputs") or ()),
+                           "checks": [c.code for c in checks if c.code not in lacking]}
             self._given_up = False
             found: Counter = Counter()
 
@@ -336,31 +362,34 @@ class SurveyPanel(WebPanel):
                                         self._counting(self._stop.is_set))
                     except Stopped:
                         return None
+                self._since = time.monotonic()
                 results = run_checks(now.files, checks, progress=self._telling(found),
-                                     stop=self._stop.is_set,
-                                     each=lambda c: found.update([c.verdict(verdicts)]))
+                                     stop=self._stop.is_set, told=lacking,
+                                     each=lambda c: found.update([c.verdict(self._verdicts)]))
                 return now, Report(now.base, now.files, now.others, checks, results,
-                                   time.monotonic() - began, verdicts, now.lost)
+                                   time.monotonic() - began, lost=now.lost)
 
             def done(came_to: Optional[Tuple[Source, Report]]) -> Callable[[], None]:
                 self._at = None
-                if came_to:
+                if came_to:                     # or it was stopped while its files were listed
                     self._ran, self._report = came_to
+                    self._report.verdicts = self._verdicts
                     if self._source is source:
                         self._source = self._ran
                 return self._tell
             started = self.start_job(f"Checking {len(source.files)} files …", work,
                                      on_done=done, on_failed=self._failed)
-            self.studio.prefs.set("checks", checkset.packed(kept, verdicts))
+            self.studio.prefs.set("checks", checkset.packed(checks, self._verdicts))
+            self._tell()                # to a page that was loaded while this waited
         return {**self.info(), "started": started}
 
     def _failed(self, message: str) -> Callable[[], None]:
-        self._at = None
+        self._at = self._asked = None
         self.report(f"The check failed — {message}")
         return self._tell
 
     def _tell(self) -> None:
-        """The state after a job, when it is no longer busy."""
+        """The state as it is now: when a run is on, and when it is over."""
         self.publish(info=self.info())
 
     def _telling(self, found: Optional[Mapping[str, int]] = None
@@ -371,14 +400,13 @@ class SurveyPanel(WebPanel):
 
         def tell(stage: str, done: float, total: int, name: str) -> None:
             nonlocal last
+            at = {"stage": stage, "done": done, "total": total, "name": name}
             if found is not None:
-                self._at = {"stage": stage, "done": done, "total": total}
+                at["found"] = {verdict: found[verdict] for verdict in (UNUSABLE, LOOK)}
+                self._at = at
             if time.monotonic() - last >= EVERY:
                 last = time.monotonic()
-                so_far = {} if found is None else {
-                    "found": {verdict: found[verdict] for verdict in (UNUSABLE, LOOK)}}
-                self.publish(progress={"stage": stage, "done": done, "total": total,
-                                       "name": name, **so_far})
+                self.publish(progress=at)
         return tell
 
     # ------------------------------------------------------------- results
@@ -391,10 +419,10 @@ class SurveyPanel(WebPanel):
         return self._report
 
     @command
-    def rows(self, which: str = "all", column: str = "",
-             descending: Optional[bool] = None) -> Dict:
+    def rows(self, which: str = "all", column: str = "", descending: Optional[bool] = None,
+             channels: bool = False) -> Dict:
         """The lines of the page or of its table; see `Report.rows`."""
-        return self._results().rows(which, column, descending)
+        return self._results().rows(which, column, descending, channels)
 
     @command
     def findings(self, path: str) -> Dict:
@@ -403,9 +431,22 @@ class SurveyPanel(WebPanel):
 
     @command
     def judge(self, verdicts: Mapping[str, str]) -> Dict:
-        """What the findings mean from now on, all of them that are not as they come."""
-        self._results().verdicts = checkset.judged(verdicts)
+        """What the findings mean from now on, all of them that are not as they come: in the
+        results, and in those of the run that is on."""
+        self._verdicts = checkset.judged(verdicts)
+        if self._report:
+            self._report.verdicts = self._verdicts
         return self.info()
+
+    @command
+    def hand_over(self) -> Dict:
+        """For a page that hears that a run is over. ``asked`` has what was to be saved and
+        where for the first one that comes, and is None for any other: with two pages open it
+        is saved once."""
+        asked = None
+        if not self._at:                # or it is the next one that is on
+            asked, self._asked = self._asked, None
+        return {"asked": asked}
 
     @command
     def spectra(self, statistic: str = "mean", reference: str = "") -> Dict:
@@ -613,7 +654,7 @@ class SurveyPanel(WebPanel):
             self.report("Another job is already running.")
             return {**self.info(), "started": False}
         self._stop.clear()
-        self._given_up = False
+        self._given_up, self._asked = False, None
         tell, language = self._telling(), self.studio.language
 
         def halt() -> None:
@@ -653,7 +694,7 @@ class SurveyPanel(WebPanel):
         if self._given_up:
             return {}
         if self._at:
-            return dict(self._at)
+            return {k: self._at[k] for k in ("stage", "done", "total")}
         if self.busy:
             return {"saving": True}
         took = self._unsaved()

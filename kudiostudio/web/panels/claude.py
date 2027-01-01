@@ -115,7 +115,7 @@ class ClaudePanel(WebPanel):
 
     def _current_facts(self) -> Optional[Dict]:
         """The figures for the clip as it is now. Measured with the lock let
-        go, as the Levels box is: a long file takes half a second."""
+        go, as the Levels box is: half an hour of sound takes half a minute."""
         if not self.session.has_audio:
             return None
         version = self.studio.version

@@ -203,7 +203,9 @@ share to hold against that of the copy.
 
 Not ticked at first: it is for one recording that was cut into files, as a
 recorder does that begins a new file every hour. Recordings made one at a time
-do not join anyway, so leave it off for those.
+do not join anyway. Leave it off for a folder of those: files with running
+numbers or times in their names are marked as not carrying on, and the others
+become *Cannot tell*.
 
 Two files are compared when they follow each other in one folder and their
 names differ only by the last number, or by the time in them. The step from the
@@ -211,6 +213,15 @@ end of the first to the start of the second is held against the sound on either
 side. Over twice what that would give, the line says **Does not carry on**.
 **Begins with a repeat** means that the second file opens with samples the first
 one ended on.
+
+A file with no such name before or after it is *Cannot tell* and not *Passed*,
+and its line says that there was nothing to compare it with. With no other check
+ticked nothing else was looked at in such a file, and it is under *Not
+checked*. A single file on its own has nothing to be compared with either: the
+check does not run, and the top of the results says so, not the file.
+
+What is found at a seam is on the line of the later file. When that one could not
+be read its own line says so, and the file before it is not marked for it.
 
 **What gets past it.** Most of it, so a pass is no proof that nothing is
 missing. With 9 ms gone at 16 kHz it showed in fewer than three of ten seams in

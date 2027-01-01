@@ -703,10 +703,10 @@ def test_the_page_of_a_run(window, checks, size, monkeypatch):
         kudio.save_wave(folder / f"take_{i}.wav", np.full(800, 0.1, np.float32), 8000)
     go, run = threading.Event(), survey.run_checks
 
-    def slow(files, made, progress, stop, each):
+    def slow(files, made, progress, stop, each, **more):
         progress("", 1.5, 4, "day 1/" + "a very long name " * 20 + ".wav")
         assert go.wait(20)
-        return run(files, made, progress=progress, stop=stop, each=each)
+        return run(files, made, progress=progress, stop=stop, each=each, **more)
     monkeypatch.setattr(survey, "run_checks", slow)
     _choose(window, folder)
     page.click("document.querySelector('.check-go .btn.primary')")
@@ -790,6 +790,48 @@ def test_the_page_of_the_results(window, checks, size, zoom):
     assert heights == [28]
     assert head[1] == pytest.approx(outer[1] + zoom, abs=1)
     assert name[0] == pytest.approx(outer[0] + zoom, abs=1)
+    page.click("document.getElementById('found-lines')")
+
+
+@pytest.mark.parametrize("size, zoom", [(WINDOW_SIZE, 1), (SMALLEST, 1)])
+def test_the_channels_come_under_the_files_where_the_table_is(window, checks, size):
+    """The line that is picked is lit up to the edge of the table, and stays in its place with
+    the key on the box that was ticked."""
+    _, page, scratch = window
+    if page.js("document.getElementById('check-start').hidden"):
+        page.click("document.getElementById('found-again')")
+    folder = scratch / str(size[0]) / "channels"
+    folder.mkdir(parents=True)
+    y = 0.1 * np.random.default_rng(1).standard_normal((4000, 2)).astype(np.float32)
+    for i in range(30):
+        kudio.save_wave(folder / f"take_{i:02d}.wav", y, 8000)
+    _choose(window, folder)
+    page.click("document.querySelector('.check-go .btn.primary')")
+    page.wait("!document.getElementById('check-results').hidden", what="the results")
+    page.click("document.getElementById('found-table')")
+    _rest(window)                       # the table of the run before is there until then
+    page.js("document.querySelector('.figure-box').scrollTop = 28 * 10")
+    _rest(window)
+    page.js("""[...document.querySelectorAll('.figure-line.file')].find(
+      (line) => line.textContent.startsWith('take_11')).click()""")
+    picked = """
+      const [line, edge] = [document.querySelector(".figure-line.picked"),
+                            document.querySelector(".figure-box")];
+      return [box(line)[1], box(line)[2] >= box(edge)[2] - 20, getComputedStyle(line).backgroundColor,
+              all(".figure-line.picked").length, document.activeElement.type];"""
+    page.js("document.querySelector('.figure-page select').focus()")
+    _press(page, "Tab")
+    top, *there = checks(picked)
+    lit = "rgb({}, {}, {})".format(*_rgb("PRIMARY_SOFT", page.js(
+        "document.documentElement.dataset.theme")))
+    assert there == [True, lit, 1, "checkbox"]
+    _press(page, " ", " ")
+    page.wait("document.querySelector('.figure-line.channel')", what="the channels")
+    _rest(window)
+    assert checks(picked) == [pytest.approx(top, abs=1), True, lit, 3, "checkbox"]
+    _press(page, " ", " ")
+    _rest(window)
+    assert checks(picked) == [pytest.approx(top, abs=1), True, lit, 1, "checkbox"]
     page.click("document.getElementById('found-lines')")
 
 
