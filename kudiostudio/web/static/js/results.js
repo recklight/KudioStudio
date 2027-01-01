@@ -32,7 +32,7 @@ const MARKS = { ...Object.fromEntries(TALLY.map(([verdict, , icon]) => [verdict,
                 note: "v-note" };
 /** Columns with words in them, which are translated; there are too many of the others. */
 const WORDS = ["Band limit", "Join"];
-/** Columns that are of the average of the channels, where Clipped is of each. */
+/** Columns that are of the average of the channels, where Clipped and Flat tops are of each. */
 const AVERAGED = ["Peak", "Full scale", "Grid bits", "Band limit", "Lines", "Comb", "Voice", "Join"];
 /** Characters that a name gets in the table before it is cut off. */
 const LONGEST = 40;
@@ -357,7 +357,7 @@ export class Results {
       const level = columns.includes("Clipped");
       const about = el("div", "bar");
       about.append(el("p", "hint", put(level
-        ? "In a file with more than one channel, these are of the average of the channels: {}. Clipped counts every channel."
+        ? "In a file with more than one channel, these are of the average of the channels: {}. Clipped and Flat tops count every channel."
         : "In a file with more than one channel, measured on the average of the channels: {}.", averaged.join(t(", ")))));
       if (level) {                              // the one check that measures each of them
         each = ui.check("Each channel on a line of its own", {

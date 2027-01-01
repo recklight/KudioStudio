@@ -793,9 +793,9 @@ def test_one_check_at_a_time_is_at_the_side(page, studio, rec, called):
     assert "Settings" in more and "What each of these makes of the file" in more
     row = page.run("""return named($("check-start"), "check-row").find(
                         (e) => e.dataset.check === "level").children[2].textContent;""")
-    assert row == first == "Too quiet, clipped (flattened at full scale), two channels that " \
-                           "cancel, the high band missing, too few bits, mostly silence, a " \
-                           "waveform off centre."
+    assert row == first == "Too quiet, clipped (flattened at full scale), clipped and then " \
+                           "turned down, two channels that cancel, the high band missing, too " \
+                           "few bits, mostly silence, a waveform off centre."
     page.run("""unfold("file");""")
     assert page.run(side)[0] == "The file itself" and page.run(picked) == ["file"]
     assert "Settings" not in page.run(side)
@@ -1877,7 +1877,7 @@ def test_a_check_that_could_not_run_this_time_is_ticked_the_next(begin, studio, 
 def test_a_check_that_works_another_way_now_is_said_to(begin, studio, monkeypatch):
     """Also when what was ticked the last time is what is ticked at first."""
     last = checkset.standard()
-    monkeypatch.setattr(recordings.Level, "version", 2)
+    monkeypatch.setattr(recordings.Level, "version", recordings.Level.version + 1)
     note = "Level and quality works another way now than when this set was saved"
     shown = """await until(() => labelled("Start checking"));
                return $("check-start").textContent;"""
@@ -2038,7 +2038,7 @@ def test_the_table_says_which_columns_are_of_the_average(page, studio, rec):
               await until(() => figures().length);
               return $("found-view").textContent.includes("these are of the average of the channels: "
                 + "Peak, Full scale, Grid bits, Band limit, Lines, Comb. "
-                + "Clipped counts every channel.");"""
+                + "Clipped and Flat tops count every channel.");"""
     check(page, studio, rec)
     assert page.run(said)
     write(rec.parent / "one" / "a.wav", noise(2))
@@ -2096,7 +2096,8 @@ def test_the_table_has_each_channel_under_its_file(page, studio, rec):
         """, at=at))
     assert left["Clipped"] == both["Clipped"] != "0" == right["Clipped"]
     assert left["Peak ▼"] == "0.0" and float(right["Peak ▼"]) < -10
-    assert [k for k, v in right.items() if v] == ["File", "Peak ▼", "Clipped"]
+    assert [k for k, v in right.items() if v] == ["File", "Peak ▼", "Clipped", "Flat tops"]
+    assert (both["Flat tops"], left["Flat tops"], right["Flat tops"]) == ("0", "—", "0")
     # a click on a channel is one on its file, and the arrows go from file to file
     page.run("""figures()[at].dispatch("click");
                 await until(() => $("excerpt-name").textContent === "1_hot.wav");""", at=at + 2)

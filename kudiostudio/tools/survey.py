@@ -96,7 +96,7 @@ TIMELINE_METRICS = (("RMS", "dBFS"), ("Peak", "dBFS"), ("Band level", "dBFS"),
 #: millisecond, and noise does not repeat itself over that by chance
 REPEAT_SAMPLES = 64
 
-COLUMNS = ("File", "Rate", "Seconds", "Peak", "Clipped", "Full scale", "Grid bits",
+COLUMNS = ("File", "Rate", "Seconds", "Peak", "Clipped", "Full scale", "Flat tops", "Grid bits",
            "Band limit", "Lines", "Comb", "Voice", "Join", "Findings")
 
 
@@ -114,6 +114,8 @@ class SurveyRow:
     modified: float = float("nan")
     clipped: int = 0
     full_scale: int = -1
+    #: the tops cut off flat under full scale, in all of its channels
+    flat_tops: float = float("nan")
     grid_bits: float = float("nan")
     band_limited: bool = False
     band_edge_hz: float = float("nan")
@@ -324,19 +326,21 @@ def _sort_value(row: SurveyRow, column: int) -> float:
     if column == 5:
         return float(row.full_scale) if row.full_scale >= 0 else math.nan
     if column == 6:
-        return row.grid_bits
+        return row.flat_tops
     if column == 7:
-        return row.band_edge_hz if row.band_limited else math.nan
+        return row.grid_bits
     if column == 8:
-        return float(row.lines) if row.lines >= 0 else math.nan
+        return row.band_edge_hz if row.band_limited else math.nan
     if column == 9:
-        return row.comb_hz
+        return float(row.lines) if row.lines >= 0 else math.nan
     if column == 10:
+        return row.comb_hz
+    if column == 11:
         # the share over its scrambled copy: what the voice column is for
         return row.voice - row.voice_control
-    if column == 11:
-        return math.inf if row.repeats else row.join_ratio
     if column == 12:
+        return math.inf if row.repeats else row.join_ratio
+    if column == 13:
         return float(len(row.problems))
     raise ValueError(f"no column {column}")
 
@@ -363,7 +367,7 @@ def _number(value: float, form: str = "{:.1f}") -> str:
 def cells(row: SurveyRow, shown_name: str) -> List[str]:
     """*row* as the table shows it."""
     if row.error:
-        return [shown_name, "", "", "", "", "", "", "", "", "", "", "", row.error]
+        return [shown_name, *[""] * (len(COLUMNS) - 2), row.error]
     if row.band_limited:
         rates = " or ".join(str(r) for r in row.source_rates)
         band = f"{row.band_edge_hz:.0f} Hz" + (f" ({rates} Hz)" if rates else "")
@@ -379,8 +383,9 @@ def cells(row: SurveyRow, shown_name: str) -> List[str]:
              else f"{row.voice * 100:.0f}% / {row.voice_control * 100:.0f}%")
     return [shown_name, str(row.sr), f"{row.seconds:.2f}", _number(row.peak_dbfs),
             str(row.clipped), "—" if row.full_scale < 0 else str(row.full_scale),
-            _number(row.grid_bits), band, "—" if row.lines < 0 else str(row.lines),
-            _number(row.comb_hz, "{:.2f}"), voice, joined, str(len(row.problems))]
+            _number(row.flat_tops, "{:.0f}"), _number(row.grid_bits), band,
+            "—" if row.lines < 0 else str(row.lines), _number(row.comb_hz, "{:.2f}"), voice,
+            joined, str(len(row.problems))]
 
 
 def folder_summary(rows: Sequence[SurveyRow]) -> List[Dict[str, object]]:

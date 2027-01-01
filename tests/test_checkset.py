@@ -12,7 +12,7 @@ from kudiostudio.tools import checkset
 from kudiostudio.tools.checkset import NOTES, WHY, NotASet
 
 SETUP = {"kudiostudio_checks": 1,
-         "checks": {"level": {"version": 1, "settings": {"clip_run": "2", "every_channel": True}},
+         "checks": {"level": {"version": 2, "settings": {"clip_run": "2", "every_channel": True}},
                     "dropouts": {"version": 1, "settings": {"least": 0.05, "quieter": 30.0}},
                     "changed": {"version": 1, "settings": {"sums": "C:/Users/Someone/list.txt"}}},
          "verdicts": {"level.clipped": "unusable", "file.short": "note"},
@@ -72,7 +72,7 @@ def test_what_this_version_does_not_know_is_said_and_the_rest_is_used(tmp_path):
     setup["outputs"].append("pdf")
     got, notes = checkset.load(written(tmp_path, setup))
     assert list(got["checks"]) == ["level", "dropouts", "changed"]
-    assert got["checks"]["level"] == {"version": 1, "settings": {"clip_run": "3",
+    assert got["checks"]["level"] == {"version": 2, "settings": {"clip_run": "3",
                                                                 "every_channel": True}}
     assert got["checks"]["dropouts"]["settings"] == {"least": 10.0, "quieter": 40.0}
     assert (got["verdicts"], got["outputs"]) == (SETUP["verdicts"], SETUP["outputs"])
@@ -87,7 +87,7 @@ def test_what_this_version_does_not_know_is_said_and_the_rest_is_used(tmp_path):
         *(NOTES["verdict"].format(n) for n in ("level.loud", "level.quiet", "speech.short")),
         NOTES["output"].format("pdf")]
     # a number written by hand, where the page has a choice of words
-    setup = {**SETUP, "checks": {"level": {"version": 1, "settings": {"clip_run": 2}}}}
+    setup = {**SETUP, "checks": {"level": {"version": 2, "settings": {"clip_run": 2}}}}
     got, notes = checkset.load(written(tmp_path, setup))
     assert (got["checks"]["level"]["settings"]["clip_run"], notes) == ("2", [])
 

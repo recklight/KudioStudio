@@ -191,6 +191,7 @@ without a figure there stay at the end both ways.
 | Peak | the loudest sample of the average of the channels, in dBFS |
 | Clipped | samples in flat runs at full scale, in all channels together |
 | Full scale | every sample at full scale, one by one, in the average of the channels; with only one channel clipped it can be 0, and **Clipped** has it |
+| Flat tops | tops cut off flat under full scale, as in a recording that was clipped and then turned down, in all channels in which it can be told. `—` where one channel cannot be told and no other has any, and for a file that is **Clipped** in each of them |
 | Grid bits | the spacing between sample values, as bits, in the average of the channels as well: an untouched 16-bit file has 16 with one channel and 17 with two that differ, and fewer when gain was raised after quantisation; [Metrics](metrics.md#inspect-this-audio) has the details |
 | Band limit | where the content stops, in the average of the channels, and the rate the file was likely upsampled from; `none` when it reaches the top |
 | Lines, Comb | how many narrowband lines stand 20 dB over their surroundings, and the fundamental of the comb whose lines stand highest; in the average of the channels, or in the loudest channel when hardly anything is left in the average |
@@ -201,11 +202,11 @@ without a figure there stay at the end both ways.
 Only the columns of the checks that ran are there. When one of the files has
 more than one channel, a line over the table says which columns are of the
 average. Tick **Each channel on a line of its own** beside it, and every channel
-of those files has a line under the one of its file, with its own peak and
-clipped samples. With **Every channel in full (slower)** ticked in **Level and
-quality**, the line also has the samples at full scale, the bits and the band
-limit. The other columns are blank there. The order, the box over the table and
-the sound stay those of the files.
+of those files has a line under the one of its file, with its own peak,
+clipped samples and flat tops. With **Every channel in full (slower)** ticked in
+**Level and quality**, the line also has the samples at full scale, the bits and
+the band limit. The other columns are blank there. The order, the box over the
+table and the sound stay those of the files.
 
 The box over the table narrows it to one result, one check or one kind
 of finding, with the number of files beside each. A file that was not checked
@@ -306,10 +307,18 @@ names end in `_by_channel`, from the first channel on with a space between them.
 `nan` is a channel without one, as when its band reaches the top, and `-inf` is
 the peak and the level of a channel that is zero throughout. What begins with a
 minus has one more space in front, or a spreadsheet would work it out as a
-formula. **Level and quality** always gives the peak, the level and the clipped
-samples of each channel, and with **Every channel in full (slower)** ticked the
-samples at full scale, the bits and the band limit too. Of a file with one channel
-these columns are blank, and `channels` says 1.
+formula. **Level and quality** always gives the peak, the level, the clipped
+samples and the flat tops of each channel, and with **Every channel in full
+(slower)** ticked the samples at full scale, the bits and the band limit too. Of a
+file with one channel these columns are blank, and `channels` says 1.
+
+`flat_tops` counts those of the channels in which it can be told. When one cannot
+be told and no other has any, it is `nan` and not 0. `first_flat_top` is the second
+at which the first of them begins. In a file with two channels `same_channels` is
+`True` when both are one recording. Then `same_gain_db` has by how much the second
+is louder, `same_delay` by how many samples it is later, and `same_inverted`
+whether it is upside down. A blank `same_channels` was not looked at or could not
+be told, which is not `False`.
 
 Times are in seconds from the start of the file, and channels count from 1. The
 sentences are in the language of the window; the names of the checks and the

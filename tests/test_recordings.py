@@ -100,14 +100,20 @@ def test_every_column_is_what_the_survey_has(folder, clip_run):
     old = run_survey(folder, clip_run=clip_run, voice=True, seams=True)
     new = look(folder, Level({"clip_run": str(clip_run)}), Tones(), Speech(), Join())
     for row, (_, values) in zip(old, new):
+        values.pop("flat_tops")                     # which it does not look for
         for f in dataclasses.fields(row):
             if f.name in values:
                 assert same(getattr(row, f.name), values[f.name]), (row.name, f.name)
         missing = {f.name for f in dataclasses.fields(row)} - set(values)
         assert missing - {"join_ratio", "repeats"} == {
-            "path", "folder", "sr", "seconds", "modified", "error"}
+            "path", "folder", "sr", "seconds", "modified", "error", "flat_tops"}
     # the first of the folder is joined to nothing, and its columns stay blank
     assert "join_ratio" not in new[0][1] and "join_ratio" in new[1][1]
+
+
+#: what `Level` says that `AudioReport` knows nothing of
+OF_ITS_OWN = {"flat", "flat-quiet", "flat-coarse", "same", "same-inverted", "same-quiet",
+              "same-short", "same-unread"}
 
 
 def test_each_problem_of_a_report_is_one_finding(folder):
@@ -116,11 +122,12 @@ def test_each_problem_of_a_report_is_one_finding(folder):
     seen = set()
     for path, (findings, values) in zip(folder, look(folder, Level())):
         if "stereo" not in path:
-            told = {f.kind for f in findings} - {"short"}       # kudio does not say
+            told = {f.kind for f in findings} - {"short"} - OF_ITS_OWN      # kudio does not say
             assert len(told) == len(values["problems"]), path
             seen |= {f.kind for f in findings}
     # and what it has no line for, or not of these
-    assert seen == set(Level.kinds) - {"mirror", "sparse", "opposed", "lossy"}
+    assert seen - OF_ITS_OWN == set(Level.kinds) - OF_ITS_OWN - {
+        "mirror", "sparse", "opposed", "lossy"}
 
 
 def test_a_high_band_that_was_made_up_is_told_from_one_that_is_missing(tmp_path):
@@ -244,7 +251,7 @@ def test_a_dropout_is_the_same_wherever_the_file_is_cut(tmp_path, monkeypatch, l
         assert [f.verdict for f in whole if f.kind == "faint"] == [UNSURE] * 2
 
 
-CHEAP = ("clipped", "peak_dbfs", "rms_dbfs")
+CHEAP = ("clipped", "peak_dbfs", "rms_dbfs", "flat_tops")
 
 
 @pytest.mark.parametrize("full", [False, True])
@@ -367,6 +374,218 @@ def test_two_channels_that_cancel_are_worth_a_look(tmp_path):
         findings, _ = look(write(tmp_path / f"{name}.wav", sound), Level())
         assert ("opposed" in [f.kind for f in findings]) == said, name
         assert verdict(findings) == (LOOK if said else PASS), name
+
+
+def turned_down(level=0.7, seconds=5):
+    return level * np.clip(sine(seconds, 300, 2.5) + noise(seconds, level=0.002), -1, 1)
+
+
+@pytest.mark.parametrize("subtype", ["PCM_16", "PCM_24", "FLOAT"])
+@pytest.mark.parametrize("level", [0.7, 0.1])
+def test_a_recording_that_clipped_and_was_turned_down_is_told(tmp_path, monkeypatch, level,
+                                                              subtype):
+    """The same in parts, and the cuts at every quarter of a second are in flat tops too."""
+    y = turned_down(level)
+    y[:SR + SR // 2] = noise(1.5, level=0.01)
+    path = write(tmp_path / "down.wav", y, subtype)
+    (found,), values = look(path, Level())
+    tops = len(kudio.find_flat_tops(kudio.file_load(path)[0], SR))
+    assert (found.kind, found.verdict, found.channel) == ("flat", LOOK, None)
+    assert found.value == values["flat_tops"] == tops and 1900 < tops <= 2100
+    assert found.start == values["first_flat_top"] == pytest.approx(1.5, abs=0.002)
+    db = {0.7: "-3.1", 0.1: "-20.0"}[level]
+    assert found.text == (f"Tops cut off flat under full scale: {tops}, at {db} dBFS, as when a "
+                          f"clipped recording is turned down.")
+    for seconds in (1.0, 0.25):
+        in_parts(monkeypatch, seconds)
+        parts, close = look(path, Level())
+        assert parts == [found] and close["flat_tops"] == tops
+
+
+def test_the_flat_tops_of_each_channel_are_its_own(tmp_path, monkeypatch):
+    """In the average of the two hardly any is flat. One that clips at full scale is told by
+    that, though it is cut off under it on the other side, and counts none."""
+    hiss, down = noise(5, level=0.05), turned_down()
+    hot = np.maximum(turned_down(1), -0.5)
+    paths = [write(tmp_path / f"{name}.wav", np.stack(y, 1)) for name, y in (
+        ("right", (hiss, down)), ("left", (hot, hiss)), ("both", (hot, down)), ("hot", (hot, hot)))]
+    alone = look(write(tmp_path / "alone.wav", down), Level())[1]["flat_tops"]
+    for seconds in (60.0, 1.0):
+        in_parts(monkeypatch, seconds)
+        right, left, both, twice = look(paths, Level())
+        for (findings, values), said, counts, all_of_them in (
+                (right, [("flat", 1)], (0, alone), alone),
+                (left, [("clipped", 0)], (math.nan, 0), 0),
+                (both, [("clipped", 0), ("flat", 1)], (math.nan, alone), alone),
+                (twice, [("clipped", 0), ("clipped", 1)], (math.nan, math.nan), math.nan)):
+            assert sorted(kinds(f for f in findings if f.kind in ("clipped", "flat"))) == said
+            assert values["flat_tops_by_channel"] == pytest.approx(counts, nan_ok=True)
+            assert values["flat_tops"] == pytest.approx(all_of_them, nan_ok=True)
+            assert ("first_flat_top" in values) == (all_of_them > 0)
+
+
+def test_none_in_one_channel_and_no_telling_in_the_other_is_not_none(tmp_path):
+    """A recorder for two microphones with one of them plugged in."""
+    faint = noise(5, level=5e-4)
+    for name, y, counted, told in (("talk", noise(5, level=0.05), 0, False),
+                                   ("down", turned_down(), 1000, True)):
+        path = write(tmp_path / f"{name}.wav", np.stack([y, faint], 1), "PCM_24")
+        findings, values = look(path, Level())
+        assert ("flat-quiet", 1) in kinds(findings) and (("flat", 0) in kinds(findings)) == told
+        one, other = values["flat_tops_by_channel"]
+        assert one >= counted and math.isnan(other) and ("first_flat_top" in values) == told
+        assert values["flat_tops"] == pytest.approx(one if told else math.nan, nan_ok=True)
+
+
+def test_a_recording_that_clips_late_is_told_for_that_alone(tmp_path, monkeypatch):
+    """What comes before is flat too, and its highest for as long as it goes on."""
+    path = write(tmp_path / "late.wav", np.concatenate([turned_down(), turned_down(1, 2)]))
+    for seconds in (60.0, 1.0):
+        in_parts(monkeypatch, seconds)
+        findings, values = look(path, Level())
+        assert [f.kind for f in findings if f.verdict == LOOK] == ["clipped"]
+        assert math.isnan(values["flat_tops"]) and "first_flat_top" not in values
+
+
+def test_round_tops_are_not_flat(tmp_path):
+    """And where nobody can tell, that is what it says, and not that there are none."""
+    talk = sine(3, 300, 0.3) * (0.6 + 0.4 * sine(3, 2, 1)) + noise(3, level=0.01)
+    told = {name: look(write(tmp_path / f"{name}.wav", y, subtype), Level())
+            for name, y, subtype in (("fine", talk, "PCM_16"), ("quiet", talk / 50, "PCM_24"),
+                                     ("8 bits", talk, "PCM_U8"), ("phone", talk, "ULAW"))}
+    findings, values = told["fine"]
+    assert not findings and values["flat_tops"] == 0 and "first_flat_top" not in values
+    for name, kind, text in (
+            ("quiet", "flat-quiet", "Too quiet to tell whether it was clipped and then turned down."),
+            ("8 bits", "flat-coarse", "The samples have too few levels, as in 8 bits, to tell "
+                                      "whether it was clipped and then turned down."),
+            ("phone", "flat-coarse", None)):
+        findings, values = told[name]
+        (found,) = [f for f in findings if f.kind.startswith("flat")]
+        assert (found.kind, found.verdict) == (kind, NOTE) and text in (found.text, None)
+        assert math.isnan(values["flat_tops"]) and "first_flat_top" not in values
+        # a call passes all the same
+        assert verdict(findings) == (LOOK if name == "quiet" else PASS)
+
+
+def test_a_part_inside_one_long_clipped_run_has_an_answer(tmp_path, monkeypatch):
+    """The average is over full scale for two parts, and the second channel is not."""
+    y = np.stack([noise(5), turned_down()], 1)
+    y[SR:4 * SR] = 3.0, -0.9
+    path = write(tmp_path / "held.wav", y, "FLOAT")
+    in_parts(monkeypatch)
+    findings, values = look(path, Level(), Dropouts())
+    assert "failed" not in [f.kind for f in findings]
+    assert ("clipped", 0) in kinds(findings) and "flat_tops" not in values
+
+
+def test_what_is_kept_of_a_part_is_not_its_samples():
+    y = turned_down().astype("f4")
+    block, tops = recordings._flat_tops(y, SR, 1000, 2000, 30000)
+    assert (block.offset, block.before, block.after, len(block.samples)) == (2920, 80, 80, 28160)
+    assert block.samples.strides == (0,) and len(tops) > 1900
+
+
+def later(y, samples):
+    return np.concatenate([np.zeros(samples), y[:len(y) - samples]])
+
+
+@pytest.mark.parametrize("second, kind, figures, text", [
+    (lambda y: y, "same", (0.0, 0, False), "0.0 dB, 0 samples"),
+    (lambda y: y / 2, "same", (-6.0, 0, False), "-6.0 dB, 0 samples"),
+    (lambda y: 1.5 * later(y, 3), "same", (3.5, 3, False), "+3.5 dB, +3 samples"),
+    (lambda y: -later(y, 40), "same-inverted", (0.0, 40, True), "0.0 dB, +40 samples"),
+    (lambda y: -y, "same-inverted", (0.0, 0, True), "0.0 dB, 0 samples")],
+    ids=["as it is", "quieter", "later", "upside down and later", "upside down"])
+def test_one_recording_in_both_channels_is_a_note(tmp_path, monkeypatch, second, kind, figures,
+                                                  text):
+    y = noise(5)
+    path = write(tmp_path / "two.wav", np.stack([y, second(y)], 1))
+    other = write(tmp_path / "turned.wav", np.stack([second(y), y], 1))
+    said = {"same": "One recording in both channels. The second against the first: ",
+            "same-inverted": "One recording in both channels, the second upside down. Against the "
+                             "first: "}[kind]
+    for seconds in (60.0, 1.0):
+        in_parts(monkeypatch, seconds)
+        findings, values = look(path, Level())
+        (found,) = [f for f in findings if f.kind.startswith("same")]
+        assert (found.kind, found.verdict, found.channel, found.start) == (kind, NOTE, None, None)
+        assert found.text == said + text + " (+ is later)."
+        assert values["same_channels"] is True
+        gain, delay, inverted = figures
+        assert (values["same_gain_db"], values["same_delay"], values["same_inverted"]) == (
+            pytest.approx(gain, abs=0.05), delay, inverted)
+        # and the other way about
+        _, values = look(other, Level())
+        assert values["same_gain_db"] == pytest.approx(-gain, abs=0.05)
+        assert values["same_delay"] == -delay
+
+
+def test_two_microphones_are_two_recordings(tmp_path, monkeypatch):
+    y = noise(5)
+    beside = y + noise(5, level=0.005, seed=1)
+    paths = [write(tmp_path / f"{i}.wav", np.stack(channels, 1) if len(channels) > 1 else y)
+             for i, channels in enumerate(((y, beside), (y, 0 * y), (y,), (y, y, y)))]
+    for seconds in (60.0, 1.0):
+        in_parts(monkeypatch, seconds)
+        told = look(paths, Level())
+        assert not [f for findings, _ in told for f in findings if f.kind.startswith("same")]
+        # not looked at with one channel or three
+        assert [values.get("same_channels") for _, values in told] == [False, False, None, None]
+        assert not [k for _, values in told for k in values if k in (
+            "same_gain_db", "same_delay", "same_inverted")]
+
+
+def test_two_channels_that_cannot_be_compared_are_not_two_recordings(tmp_path):
+    faint = noise(3, level=1e-4)
+    for name, y, kind, text in (
+            ("quiet", faint, "same-quiet", "Too quiet to tell whether both channels have one "
+                                           "recording."),
+            ("short", noise(0.5), "same-short", "Too short to tell whether both channels have one "
+                                                "recording.")):
+        findings, values = look(write(tmp_path / f"{name}.wav", np.stack([y, y], 1), "PCM_24"),
+                                Level())
+        (found,) = [f for f in findings if f.kind.startswith("same")]
+        assert (found.kind, found.verdict, found.text) == (kind, NOTE, text)
+        assert "same_channels" not in values
+
+
+def test_stop_takes_hold_while_two_channels_are_compared(tmp_path, monkeypatch):
+    """A long file is read for it once more, a second at a time here."""
+    y = noise(5)
+    path = write(tmp_path / "two.wav", np.stack([y, y], 1))
+    in_parts(monkeypatch)
+    monkeypatch.setattr(recordings, "READ_AGAIN", SR)
+    read, blocks = [], kudio.file_blocks
+
+    def counted(path, **how):
+        for block in blocks(path, **how):
+            if "margin" not in how:                 # the second time
+                read.append(len(block.samples))
+            yield block
+    monkeypatch.setattr(kudio, "file_blocks", counted)
+    done = run_checks([path], [Level()], stop=lambda: len(read) >= 2)
+    assert done.stopped and not done.files and read == [SR, SR]
+
+
+def test_a_file_that_goes_before_its_channels_are_compared_keeps_what_was_found(
+        tmp_path, monkeypatch):
+    y = turned_down()
+    path = write(tmp_path / "two.wav", np.stack([y, y], 1))
+    in_parts(monkeypatch)
+    blocks = kudio.file_blocks
+
+    def gone(path, **how):
+        if "margin" not in how:
+            raise kudio.AudioIOError("the drive is gone")
+        return blocks(path, **how)
+    monkeypatch.setattr(kudio, "file_blocks", gone)
+    findings, values = look(path, Level())
+    assert kinds(findings)[:2] == [("flat", 0), ("flat", 1)] and "same_channels" not in values
+    (found,) = [f for f in findings if f.kind.startswith("same")]
+    assert (found.kind, found.verdict) == ("same-unread", NOTE)
+    assert found.text == ("The two channels were not compared: the file could not be read a second "
+                          "time.")
 
 
 def seldom(seconds, of, loud=0.05, floor=2e-4):
@@ -2471,10 +2690,6 @@ def test_several_of_a_name_go_by_it_and_not_by_a_path(tmp_path):
         assert found.kind == "alike" and found.text.startswith("2 files here are called a.wav, ")
 
 
-def turned_down():
-    return 0.7 * np.clip(sine(5, 300, 2.5) + noise(5, level=0.002), -1, 1)
-
-
 def dithered():
     y = 3000 * noise(5, level=1)
     y[2 * SR:2 * SR + SR // 4] = 0
@@ -2489,7 +2704,8 @@ def whispered():
 
 
 @pytest.mark.parametrize("check, sounds, told, shown", [
-    (Level, [turned_down()], "turned down", "又調小聲"),
+    (Level, [kudio.resample(turned_down().astype("f4"), SR, 6000)], "resampled",
+     "換取樣率"),
     (Dropouts, [dithered()], "dither", "抖動"),
     (Speech, [whispered()], "whisper", "耳語"),
     (Speech, [talk(20) + noise(20, level=0.1, seed=2)], "background", "背景"),
@@ -2497,7 +2713,7 @@ def whispered():
     (Repeats, [noise(2), noise(2, level=0.02)], "louder or quieter", "調過音量"),
     (Repeats, [noise(2, 2), np.stack([noise(2, 2)[:, 0], noise(2, seed=1)], 1)],
      "only some of the channels", "一部分聲道")],
-    ids=["turned down", "dithered", "whispered", "under noise", "one is missing",
+    ids=["resampled", "dithered", "whispered", "under noise", "one is missing",
          "a quieter copy", "a copy of one channel"])
 def test_what_a_check_does_not_find_is_in_its_description(tmp_path, chinese, check, sounds, told,
                                                           shown):

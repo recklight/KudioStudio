@@ -240,7 +240,8 @@ def test_a_check_that_came_to_nothing_is_counted_and_saved(tmp_path):
 
 def test_the_columns_are_those_of_the_checks_that_ran():
     assert several().rows()["columns"] == ["File", "Rate", "Seconds", "Peak", "Clipped",
-                                           "Full scale", "Grid bits", "Band limit", "Findings"]
+                                           "Full scale", "Flat tops", "Grid bits",
+                                           "Band limit", "Findings"]
     assert report(one("1.wav"), checks=[Format]).rows()["columns"] == [
         "File", "Rate", "Seconds", "Findings"]
     assert report(checks=[Join, Tones, Speech]).rows()["columns"] == [
@@ -252,9 +253,9 @@ def test_a_cell_that_nobody_measured_is_blank():
     rep = report(one("1.wav", values={"level": {"peak_dbfs": -3.0, "clipped": 0}}),
                  one("2.wav"), one("3.wav", seconds=None, problems=[("unreadable", "unusable")]))
     first, second, third = (r["cells"] for r in rep.rows()["rows"])
-    assert first == ["1.wav", "8000", "10.00", "-3.0", "0", "", "", "", "0"]
-    assert second == ["2.wav", "8000", "10.00", "", "", "", "", "", "0"]
-    assert third == ["3.wav", "", "", "", "", "", "", "", "1"]
+    assert first == ["1.wav", "8000", "10.00", "-3.0", "0", "", "", "", "", "0"]
+    assert second == ["2.wav", "8000", "10.00", "", "", "", "", "", "", "0"]
+    assert third == ["3.wav", "", "", "", "", "", "", "", "", "1"]
 
 
 def test_the_table_goes_by_what_was_judged():
@@ -353,7 +354,8 @@ def test_the_old_columns_are_what_they_were(tmp_path):
     assert [*old[0]] == list(survey.CSV_FIELDS) and [*new[0]] == [
         *survey.CSV_FIELDS, "seam_ratio", "verdict", "clipped_by_channel", "not_run",
         "channels", "peak_dbfs_by_channel", "rms_dbfs_by_channel", "full_scale_by_channel",
-        "grid_bits_by_channel", "band_edge_hz_by_channel"]
+        "grid_bits_by_channel", "band_edge_hz_by_channel", "flat_tops", "first_flat_top",
+        "flat_tops_by_channel", "same_channels", "same_gain_db", "same_delay", "same_inverted"]
     for was, row in zip(old, new):
         # the first of a folder is joined to nothing: 2.4 said nan and False of it
         skip = {"join_ratio", "repeats"} if row["join_ratio"] == "" else set()
@@ -373,8 +375,8 @@ def test_the_rate_that_the_average_points_to_is_not_said_of_a_channel():
     (row,) = report(one("1.wav", values={"level": {
         "band_limited": True, "band_edge_hz": 1990.0, "source_rates": (4000,),
         "band_edge_hz_by_channel": (1990.0, math.nan)}})).rows("all", "", None, True)["rows"]
-    assert row["cells"][7] == "1990 Hz (4000 Hz)"
-    assert [cells[7] for cells in row["each"]] == ["1990 Hz", "none"]
+    assert row["cells"][8] == "1990 Hz (4000 Hz)"
+    assert [cells[8] for cells in row["each"]] == ["1990 Hz", "none"]
 
 
 @pytest.mark.parametrize("full", [True, False])
@@ -389,7 +391,8 @@ def test_each_channel_has_a_line_as_its_own_file_would_have(tmp_path, full):
     both, left, right = sorted(rep.rows(*asked)["rows"], key=lambda row: row["name"])
     assert left["each"] == right["each"] == []
     columns = rep.columns()
-    there = ["Peak", "Clipped", *(["Full scale", "Grid bits", "Band limit"] if full else [])]
+    there = ["Peak", "Clipped", "Flat tops",
+             *(["Full scale", "Grid bits", "Band limit"] if full else [])]
     assert both["each"] == [[cell if column in there else "" for column, cell in
                              zip(columns, row["cells"])] for row in (left, right)]
     stops = columns.index("Band limit")
@@ -421,14 +424,42 @@ def test_the_figures_of_each_channel_are_in_their_order(tmp_path):
     two, one, shut = table(tmp_path / "full" / "survey.csv")
     assert [row["channels"] for row in (two, one, shut)] == ["2", "1", ""]
     each = {k: v.split() for k, v in two.items() if k.endswith("_by_channel")}
-    assert len(each) == 6 and {len(v) for v in each.values()} == {2}
+    assert len(each) == 7 and {len(v) for v in each.values()} == {2}
     assert each["peak_dbfs_by_channel"][0] == "0.0" and each["full_scale_by_channel"][1] == "0"
     edge = each["band_edge_hz_by_channel"]
     assert edge[0] == "nan" and float(edge[1]) == pytest.approx(1500, abs=60)
     assert not [k for row in (one, shut) for k, v in row.items() if v and "_by_channel" in k]
     two = table(tmp_path / "fast" / "survey.csv")[0]
     assert [k for k, v in two.items() if v and "_by_channel" in k] == [
-        "clipped_by_channel", "peak_dbfs_by_channel", "rms_dbfs_by_channel"]
+        "clipped_by_channel", "peak_dbfs_by_channel", "rms_dbfs_by_channel",
+        "flat_tops_by_channel"]
+
+
+def test_what_was_turned_down_and_what_is_there_twice_are_in_the_table_and_the_files(tmp_path):
+    down = 0.5 * np.clip(40 * noise(3, 1, 1), -1, 1)
+    hiss = noise(3, 1, 2)
+    paths = recorded(tmp_path, a=np.hstack([hiss, down]), b=np.hstack([hiss, -hiss / 2]),
+                     c=down, d=hiss / 100)
+    rep = ran(tmp_path, paths, Level)
+    counts = cells(rep, "Flat tops")
+    assert int(counts[0]) == int(counts[2]) > 500 and (counts[1], counts[3]) == ("0", "—")
+    assert cells(rep, "File", "all", "Flat tops")[2:] == ["b.wav", "d.wav"]
+    assert cells(rep, "File", "level.flat") == ["a.wav", "c.wav"]
+    each = rep.rows("all", "", None, True)["rows"][0]["each"]
+    assert [line[rep.columns().index("Flat tops")] for line in each] == ["0", counts[0]]
+    rep.save(str(tmp_path), ["csv", "findings"])
+    a, b, c, d = table(tmp_path / "survey.csv")
+    assert [row["flat_tops"] for row in (a, b, c, d)] == [counts[0], "0", counts[2], "nan"]
+    assert a["flat_tops_by_channel"] == f"0 {counts[0]}" and c["flat_tops_by_channel"] == ""
+    assert 0 <= float(a["first_flat_top"]) < 0.1 and b["first_flat_top"] == ""
+    assert [row["same_channels"] for row in (a, b, c, d)] == ["False", "True", "", ""]
+    assert (b["same_delay"], b["same_inverted"], a["same_delay"]) == ("0", "True", "")
+    assert float(b["same_gain_db"]) == pytest.approx(-6.02, abs=0.05)
+    found = [(r["file"], r["kind"], r["channel"], r["value"]) for r in table(
+        tmp_path / "survey_findings.csv") if r["kind"].startswith(("flat", "same"))]
+    assert found[0] == ("a.wav", "flat", "2", counts[0])
+    assert [f[:3] for f in found[1:]] == [
+        ("b.wav", "same-inverted", ""), ("c.wav", "flat", ""), ("d.wav", "flat-quiet", "")]
 
 
 def test_the_figures_of_the_channels_are_no_formula_to_excel(tmp_path):

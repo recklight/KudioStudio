@@ -232,6 +232,11 @@ class Part:
     def seconds(self) -> float:
         return (self.last - self.first) / self.sr
 
+    @property
+    def whole(self) -> bool:
+        """Whether it is all of the file."""
+        return not self.first and self.last == self._frames
+
     def reach(self, margin: float) -> float:
         """How much of *margin* there is: with a thousand channels it is cut to the
         length of a part. A check that looks for something longer has to look for

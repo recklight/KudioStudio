@@ -51,8 +51,8 @@ MORE = "{} more like it, not listed one by one."
 #: a column of the table, and the figure without which it is blank: a 0 would read as
 #: measured
 FIGURES = {"Peak": "peak_dbfs", "Clipped": "clipped", "Full scale": "full_scale",
-           "Grid bits": "grid_bits", "Band limit": "band_limited", "Lines": "lines",
-           "Comb": "comb_hz", "Voice": "voice", "Join": "seam_ratio"}
+           "Flat tops": "flat_tops", "Grid bits": "grid_bits", "Band limit": "band_limited",
+           "Lines": "lines", "Comb": "comb_hz", "Voice": "voice", "Join": "seam_ratio"}
 #: the same for the filters that `survey_folders.csv` counts; any of them will do
 COUNTED = {"any finding": ("problems", "join_ratio"), "clipped": ("clipped",),
            "band-limited": ("band_limited",), "coarse grid": ("grid_bits",),
@@ -79,7 +79,8 @@ FILES = {"csv": ("survey.csv", "survey_folders.csv"), "findings": ("survey_findi
 #: the columns of `survey.csv` after those of `survey.CSV_FIELDS`. New ones go at the end
 ADDED = ("seam_ratio", "verdict", "clipped_by_channel", "not_run", "channels",
          "peak_dbfs_by_channel", "rms_dbfs_by_channel", "full_scale_by_channel",
-         "grid_bits_by_channel", "band_edge_hz_by_channel")
+         "grid_bits_by_channel", "band_edge_hz_by_channel", "flat_tops", "first_flat_top",
+         "flat_tops_by_channel", "same_channels", "same_gain_db", "same_delay", "same_inverted")
 #: how many are named of the files that have changed since they were checked, or are gone
 NAMED = 3
 LISTED = ("file", "verdict", "check", "kind", "channel", "start", "end", "value", "unit",

@@ -285,6 +285,8 @@ MESSAGES = {
         '削波',
     'Full scale':
         '滿刻度',
+    'Flat tops':
+        '平頂',
     'Grid bits':
         '格點位元',
     'Lines':
@@ -2185,10 +2187,42 @@ MESSAGES = {
         '沒有找到東西，但還沒做「{}」和「{}」就停了。',
     'Level and quality':
         '音量和音質',
-    'Too quiet, clipped (flattened at full scale), two channels that cancel, the high band missing, too few bits, mostly silence, a waveform off centre. A recording that was clipped and then turned down is not found.':
-        '太小聲、破音（削波）、兩個聲道互相抵銷、高頻被切掉、位元數不夠、大部分是靜音、波形偏一邊。破音之後又調小聲的看不出來。',
+    'Too quiet, clipped (flattened at full scale), clipped and then turned down, two channels that cancel, the high band missing, too few bits, mostly silence, a waveform off centre. One that was clipped, turned down and then resampled or saved as an MP3 is not found. One recording in both channels is only a note.':
+        '太小聲、破音（削波）、破音之後才調小聲、兩個聲道互相抵銷、高頻被切掉、位元數不夠、大部分是靜音、波形偏一邊。破音之後又調小聲，再換取樣率或存成 MP3 的看不出來。兩個聲道是同一份的話只是附註。',
     'Samples flattened at full scale: {}, {}% of all.':
         '削波：有 {} 個樣本頂到滿刻度被壓平，占全部的 {}%。',
+    'Clipped, then turned down':
+        '削平之後才調小聲',
+    'Tops cut off flat under full scale: {}, at {} dBFS, as when a clipped recording is turned down.':
+        '滿刻度以下有 {} 處波峰被削平，停在 {} dBFS，破音之後調小聲就會這樣。',
+    'Too quiet to tell whether it was turned down':
+        '太小聲，看不出有沒有削平再調小聲',
+    'Too quiet to tell whether it was clipped and then turned down.':
+        '太小聲，看不出是不是削平之後才調小聲。',
+    'Too few levels to tell whether it was turned down':
+        '位元數太少，看不出有沒有削平再調小聲',
+    'The samples have too few levels, as in 8 bits, to tell whether it was clipped and then turned down.':
+        '樣本的格子太粗（像 8 位元），看不出是不是削平之後才調小聲。',
+    'One recording in both channels':
+        '兩個聲道是同一份',
+    'One recording in both channels. The second against the first: {} dB, {} samples (+ is later).':
+        '兩個聲道是同一份。第二聲道和第一聲道比：音量 {} dB，時間 {} 個樣本（+ 是比較晚）。',
+    'One recording in both channels, one upside down':
+        '兩個聲道是同一份，其中一個上下顛倒',
+    'One recording in both channels, the second upside down. Against the first: {} dB, {} samples (+ is later).':
+        '兩個聲道是同一份，第二聲道上下顛倒。和第一聲道比：音量 {} dB，時間 {} 個樣本（+ 是比較晚）。',
+    'Too quiet to compare the two channels':
+        '太小聲，兩個聲道沒得比',
+    'Too quiet to tell whether both channels have one recording.':
+        '太小聲，看不出兩個聲道是不是同一份。',
+    'Too short to compare the two channels':
+        '太短，兩個聲道沒得比',
+    'Too short to tell whether both channels have one recording.':
+        '太短，看不出兩個聲道是不是同一份。',
+    'The two channels were not compared':
+        '兩個聲道沒有比',
+    'The two channels were not compared: the file could not be read a second time.':
+        '兩個聲道沒有比：檔案後來讀不到。',
     'Quiet but for a few moments':
         '只有一小段有聲音',
     'Very quiet but for a few moments: the rest is at {} dBFS or less.':
@@ -2805,8 +2839,8 @@ MESSAGES = {
         '點欄位標題就依那一欄排序，再點一次順序反過來。點一列和在清單上點一樣。',
     'In a file with more than one channel, measured on the average of the channels: {}.':
         '不只一個聲道的檔，這是各聲道平均後的數值：{}。',
-    'In a file with more than one channel, these are of the average of the channels: {}. Clipped counts every channel.':
-        '不只一個聲道的檔，這幾欄是各聲道平均後的數值：{}。「削波」每個聲道都看，加在一起算。',
+    'In a file with more than one channel, these are of the average of the channels: {}. Clipped and Flat tops count every channel.':
+        '不只一個聲道的檔，這幾欄是各聲道平均後的數值：{}。「削波」和「平頂」每個聲道都看，加在一起算。',
     'Each channel on a line of its own':
         '各聲道分開列',
     'What was measured on the average alone is blank. With Every channel in full ticked there is more of each.':

@@ -70,6 +70,11 @@ UNHEARD = -50.0
 FRAME = 0.03
 #: how far a part looks past its end for the end of a clipped run, in seconds
 RUN_ON = 1.0
+#: and for that of a flat top, as `kudio.FlatTops.join` asks for it
+TOP_ON = 0.01
+#: how many samples of each channel at a time when a file is read again to compare its two
+#: channels, which takes several times the room that the samples do
+READ_AGAIN = 2 ** 20
 
 
 def until_the_run_ends(y: np.ndarray, at: int, sr: int, top: float = 1.0) -> int:
@@ -110,6 +115,24 @@ def _clipping(y: np.ndarray, sr: int, clip_run: int,
         else:
             start, low = ends[middle] + 1, middle + 1
     return total, int(at[start])
+
+
+def _flat_tops(y: np.ndarray, sr: int, at: int, first: int, last: int
+               ) -> Tuple[kudio.Block, kudio.FlatTops]:
+    """What `kudio.FlatTops.join` takes for the samples *first* to *last* of *y*, which
+    begins at sample *at* of a channel. It goes by how many there are and not by what they
+    are, so they are not kept."""
+    beside = math.ceil(TOP_ON * sr)
+    start, stop = max(first - beside, 0), min(last + beside, len(y))
+    return (kudio.Block(np.broadcast_to(np.float32(0), stop - start), sr, at + start,
+                        first - start, stop - last),
+            kudio.find_flat_tops(y[start:stop], sr))
+
+
+def _signed(figure: float, form: str) -> str:
+    """*figure* with its sign, and a zero without."""
+    text = format(figure, form)
+    return text if float(text) else text[1:]
 
 
 def _db(ratio: float) -> float:
@@ -235,10 +258,12 @@ def whole_report(reports: Sequence[kudio.AudioReport]) -> kudio.AudioReport:
 
 class Level(Check):
     code = "level"
+    version = 2
     title = "Level and quality"
-    about = ("Too quiet, clipped (flattened at full scale), two channels that cancel, the high "
-             "band missing, too few bits, mostly silence, a waveform off centre. A recording "
-             "that was clipped and then turned down is not found.")
+    about = ("Too quiet, clipped (flattened at full scale), clipped and then turned down, two "
+             "channels that cancel, the high band missing, too few bits, mostly silence, a "
+             "waveform off centre. One that was clipped, turned down and then resampled or saved "
+             "as an MP3 is not found. One recording in both channels is only a note.")
     on = True
     params = (
         Param("clip_run", "Samples in a row that clip", "choice", "3", choices=("3", "2", "1"),
@@ -249,6 +274,9 @@ class Level(Check):
                   "of the loudest alone."))
     kinds = {
         "clipped": Kind("Clipped", LOOK, "Samples flattened at full scale: {}, {}% of all."),
+        "flat": Kind("Clipped, then turned down", LOOK,
+                     "Tops cut off flat under full scale: {}, at {} dBFS, as when a clipped "
+                     "recording is turned down."),
         "over": Kind("Over full scale", LOOK,
                      "Goes {} dB over full scale, and clips once it is saved in 16 or 24 bits."),
         "ceiling": Kind("Right under full scale", NOTE,
@@ -260,6 +288,12 @@ class Level(Check):
         "opposed": Kind("The two channels cancel", LOOK,
                         "The two channels are each other upside down: mixed to one, hardly "
                         "anything is left."),
+        "same": Kind("One recording in both channels", NOTE,
+                     "One recording in both channels. The second against the first: {} dB, {} "
+                     "samples (+ is later)."),
+        "same-inverted": Kind("One recording in both channels, one upside down", NOTE,
+                              "One recording in both channels, the second upside down. Against "
+                              "the first: {} dB, {} samples (+ is later)."),
         "band": Kind("High band missing", LOOK, "Nothing above {} Hz, where {} Hz would fit."),
         "lossy": Kind("High band left out by the format", NOTE,
                       "Nothing above {} Hz, as an MP3, OGG or M4A leaves it out to save space."),
@@ -272,8 +306,23 @@ class Level(Check):
                      "steady sound."),
         "short": Kind("Too short to tell", UNSURE,
                       "Only {} samples, too few to tell whether the high band is there."),
+        # notes, or nothing stored in 8 bits would pass
+        "flat-quiet": Kind("Too quiet to tell whether it was turned down", NOTE,
+                           "Too quiet to tell whether it was clipped and then turned down."),
+        "flat-coarse": Kind("Too few levels to tell whether it was turned down", NOTE,
+                            "The samples have too few levels, as in 8 bits, to tell whether it "
+                            "was clipped and then turned down."),
+        "same-quiet": Kind("Too quiet to compare the two channels", NOTE,
+                           "Too quiet to tell whether both channels have one recording."),
+        "same-short": Kind("Too short to compare the two channels", NOTE,
+                           "Too short to tell whether both channels have one recording."),
+        "same-unread": Kind("The two channels were not compared", NOTE,
+                            "The two channels were not compared: the file could not be read a "
+                            "second time."),
     }
-    columns = ("Peak", "Clipped", "Full scale", "Grid bits", "Band limit")
+    #: the kind for each reason kudio has for no answer
+    NO_TELLING = {"too quiet": "quiet", "few levels": "coarse", "too short": "short"}
+    columns = ("Peak", "Clipped", "Full scale", "Flat tops", "Grid bits", "Band limit")
     #: what is told of each channel in any case; the rest needs the full report
     EACH_CHANNEL = ("clipped", "over", "ceiling", "quiet", "sparse", "offset")
 
@@ -294,10 +343,11 @@ class Level(Check):
         if cut.start == cut.stop:
             return None                             # inside one long clipped run
         y = y[cut]
-        every, alone = self.settings["every_channel"], part.together()[0].shape[1] == 1
+        both = part.together()[0]
+        every, alone = self.settings["every_channel"], both.shape[1] == 1
         channels = []
         for i, x, _ in part.channels(RUN_ON):
-            cut = own(x)
+            cut, beside = own(x), x
             x = x[cut]
             clipped, at = _clipping(x, part.sr, int(self.settings["clip_run"]), top)
             low, high = float(x.min(initial=math.inf)), float(x.max(initial=-math.inf))
@@ -306,16 +356,19 @@ class Level(Check):
                         for k in (at, over))
             channels.append({
                 "low": low, "high": high, "clipped": clipped, "at": at, "over": over,
+                # one that clips is told already, and has them by the thousand
+                "flat": None if clipped else _flat_tops(beside, part.sr, offset, first, last),
                 "sum": float(x.sum(dtype=np.float64)), "frames": len(x),
                 "levels": _levels(x, part.sr), **_by_seconds(x, offset + cut.start, part.sr),
                 "report": self._report(x, part.sr)
                 if len(x) and not alone and (every or i == part.loudest()) else None})
         return {"report": self._report(y, part.sr), "channels": channels, "frames": len(y),
                 "spectrum": survey.take_spectrum(y, part.sr), "heard": part.heard()[0],
-                "loudest": part.loudest()}
+                "loudest": part.loudest(),
+                "same": kudio.same_channels(*both.T) if both.shape[1] == 2 and part.whole else None}
 
     def conclude(self, take: Take, measured: Sequence[Any]) -> Outcome:
-        measured = [m for m in measured if m]
+        parts_read, measured = len(measured), [m for m in measured if m]
         mean = whole_report([m["report"] for m in measured])
         spectra = [(m["spectrum"], m["frames"]) for m in measured if m["spectrum"] is not None]
         values = {
@@ -340,9 +393,12 @@ class Level(Check):
                 for name, figure in (("full_scale", "full_scale_samples"),
                                      ("grid_bits", "grid_bits"), ("band_edge_hz", "band_edge_hz")):
                     values[f"{name}_by_channel"] = tuple(getattr(r, figure) for r in own)
+        # a part with no figures lies in a clipped run, and then there is no saying
+        found = self._turned_down(each, ends, values) if len(measured) == parts_read else []
         if all(low == high for low, high in ends):
             return Outcome(values=values)           # the loop says so of the file
-        found: List[Finding] = []
+        if len(each) == 2:
+            found += self._one_twice(take, measured[0]["same"], values)
         if take.info.frames < BAND_FRAMES:
             found.append(self.found("short", take.info.frames, value=take.info.frames,
                                     threshold=BAND_FRAMES))
@@ -398,6 +454,58 @@ class Level(Check):
             # other upside down; beside a silent one it is 6
             found.append(self.found("opposed"))
         return Outcome(tuple(found), values)
+
+    def _turned_down(self, each: Sequence[Sequence[Mapping[str, Any]]],
+                     ends: Sequence[Tuple[float, float]], values: Dict[str, Any]) -> List[Finding]:
+        """The tops of each channel that are cut off under full scale, with their figures
+        added to *values*. Of a channel that clips at full scale, or one that stands still,
+        there are none and nothing is said: another line has it."""
+        found, counts = [], []
+        for i, (parts, (low, high)) in enumerate(zip(each, ends)):
+            where = {"channel": i if len(each) > 1 else None}
+            counts.append(math.nan)
+            if low == high or any(p["clipped"] for p in parts):
+                continue
+            tops = kudio.FlatTops.join(p["flat"] for p in parts)
+            if tops.reason:
+                found.append(self.found(f"flat-{self.NO_TELLING[tops.reason]}", **where))
+                continue
+            counts[i] = len(tops)
+            if tops:
+                found.append(self.found("flat", len(tops), f"{round(tops.level_dbfs, 1) + 0.0:.1f}",
+                                        start=tops.times[0], value=len(tops), **where))
+        if len(each) > 1:
+            values["flat_tops_by_channel"] = tuple(counts)
+        told = [n for n in counts if not math.isnan(n)]
+        # none in one channel and no telling in another is not none
+        unsure = any(f.kind != "flat" for f in found)
+        values["flat_tops"] = sum(told) if any(told) or told and not unsure else math.nan
+        if any(told):
+            values["first_flat_top"] = min(f.start for f in found if f.kind == "flat")
+        return found
+
+    def _one_twice(self, take: Take, same: Optional[kudio.SameChannels],
+                   values: Dict[str, Any]) -> List[Finding]:
+        """Whether the two channels of *take* are one recording, with the figures added to
+        *values*. *same* is None for a file that was read in parts, which is read again:
+        kudio has no way to put the answers for them together."""
+        if same is None:
+            try:
+                with contextlib.closing(kudio.file_blocks(
+                        take.path, seconds=READ_AGAIN / take.info.sr)) as blocks:
+                    same = kudio.SameChannels.from_blocks(self.halt() or b for b in blocks)
+            except kudio.AudioIOError:          # what the first reading found is still so
+                return [self.found("same-unread")]
+        if same.reason:
+            return [self.found(f"same-{self.NO_TELLING[same.reason]}")]
+        values["same_channels"] = same.same
+        if not same.same:
+            return []
+        values.update(same_gain_db=same.gain_db, same_delay=same.delay,
+                      same_inverted=same.inverted)
+        return [self.found("same-inverted" if same.inverted else "same",
+                           _signed(same.gain_db, "+.1f"), _signed(same.delay, "+d"),
+                           value=same.gain_db, unit="dB")]
 
     def _told(self, r: kudio.AudioReport, loud: float, channel: Optional[int],
               at: Optional[float], subtype: Optional[str]) -> Iterable[Finding]:

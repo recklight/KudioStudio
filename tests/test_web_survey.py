@@ -150,7 +150,7 @@ def test_the_join_is_not_judged_after_digital_silence():
     ratio, repeats = survey.join(np.zeros(3000), 0.1 * rng.standard_normal(3000))
     assert math.isnan(ratio) and not repeats
     row = survey.SurveyRow(path="", folder="", join_ratio=ratio)
-    assert not row.seam and survey.cells(row, "x")[11] == "—"
+    assert not row.seam and survey.cells(row, "x")[survey.COLUMNS.index("Join")] == "—"
 
 
 def test_a_repeat_is_found_however_common_its_first_value_is():
@@ -197,7 +197,8 @@ def test_rows_with_nothing_in_a_column_go_last():
             survey.SurveyRow(path="c", folder="", grid_bits=14.0),
             survey.SurveyRow(path="d", folder="", error="no audio")]
     for descending, order in ((False, "bcad"), (True, "cbad")):
-        assert "".join(r.path for r in survey.sort_rows(rows, 6, descending)) == order
+        assert "".join(r.path for r in survey.sort_rows(
+            rows, survey.COLUMNS.index("Grid bits"), descending)) == order
     with pytest.raises(ValueError):
         survey.sort_rows(rows, len(survey.COLUMNS))
 

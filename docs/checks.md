@@ -21,7 +21,7 @@ whether that spoils the recording is for you to hear.
 | **Not usable** | the file will not open, breaks off, has no sound in it, is not in the format you filled in, or differs from its sum in a SHA256 list |
 | **Worth a look** | something was found; click the line and listen to it |
 | **Cannot tell** | a check ran and could not decide, because the file is too short or too quiet, for one. It has not passed |
-| **Passed** | every check that ran had an answer, and nothing was found. The figures are in the table, and the notes are under the last line of the list, which opens |
+| **Passed** | every check that ran had an answer, and nothing was found. Where only one of the things that a check looks for could not be told, there is a note, and the file passes all the same. The figures are in the table, and the notes are under the last line of the list, which opens |
 | **Not checked** | nothing looked at this file. The line says why |
 
 A file goes by the worst of what was found in it. A **note** is less than any of
@@ -77,12 +77,14 @@ does all of it for each.
 | Finding | Limit | Result |
 |---|---|---|
 | **Clipped** | 3 samples in a row at full scale, or 2 or 1 if you set it so | Worth a look |
+| **Clipped, then turned down** | two tops or more are cut off flat at the highest level of the channel, and that is under full scale. Not listed for a channel that is **Clipped** | Worth a look |
 | **Over full scale** | it goes over 0 dBFS and is not flattened yet, as only a floating-point file or a compressed one such as MP3 or OGG can | Worth a look |
 | **Right under full scale** | the peak is over −0.5 dBFS | Note |
 | **Very quiet** | the peak is under −30 dBFS | Worth a look |
 | **Quiet but for a few moments** | the peak is higher, and the loudest twentieth of the file is under −50 dBFS | Worth a look |
 | **Off centre** | the average is over 1% of full scale | Worth a look |
 | **The two channels cancel** | one is most of the other upside down | Worth a look |
+| **One recording in both channels** | of a file with two: nothing is left of the second once the first is taken off it, lined up and at its level. Left over may be what is 40 dB under it, or the rounding to 16 bits. The line says how much louder (+) or quieter (−) the second is, how many samples later (+) or earlier (−), up to 512, and whether it is upside down | Note |
 | **High band missing** | nothing above a frequency that the sample rate has room for | Worth a look |
 | **High band left out by the format** | the same in an MP3, OGG or M4A, at a frequency that is usual for them | Note |
 | **High band made up** | above some frequency there is only a mirror image of what is under it | Worth a look |
@@ -90,13 +92,31 @@ does all of it for each.
 | **Mostly silence** | over 60% of the time is 40 dB under the loud moments | Worth a look |
 | **Loud and quiet alike** | less than 10 dB between them | Note |
 
-**What gets past it.** A recording that was clipped and then turned down: its
-flat tops are no longer at full scale. A high band that is missing in a file of
-fewer than 2,048 samples, which says **Too short to tell**.
+Two of them cannot always be told, and then the file has a note with the reason,
+which does not keep it from passing. Whether it was turned down after it clipped
+does not show in a channel that peaks under −40 dBFS. In 8 bits, μ-law or A-law
+round tops are flat as well, for want of levels, and so they can be in a faint
+16-bit recording that was made louder after it was saved. A clipped one is mostly
+found there, but when none is listed, that does not mean there are none. Two
+channels are not compared when both are under −70 dBFS RMS or shorter than 4,096
+samples.
+
+A missing high band does not show in a file of fewer than 2,048 samples. That one
+says **Too short to tell** and does not pass.
+
+**What gets past it.** A recording that was clipped, turned down and then saved
+as an MP3, filtered or brought to another sample rate: its tops are not flat any
+more. One of which a stretch was made louder after it was clipped, and a deep
+sound that was turned down a lot. Two channels that were one, where one of them
+went through an effect or a compressed format by itself, or is half a sample late.
 
 **What can be fine.** An old recording made at 8 kHz and saved at 16 kHz has no
-high band, and it may be all there ever was. A steady machine is as loud in its
-quiet moments as in its loud ones, so **Loud and quiet alike** is only a note.
+high band, and it may be all there ever was. Music that a limiter pressed against
+one level has flat tops though nothing clipped, and so has a square wave. A voice
+in the very middle of a stereo mix is the same in both channels, and so is a hum
+that two microphones picked up, where it is 40 dB over the rest. A steady machine
+is as loud in its quiet moments as in its loud ones, so **Loud and quiet alike**
+is only a note.
 
 ## Dropouts and silent channels
 
@@ -282,8 +302,9 @@ should know what I had to go by:
   worse on yours.
 - **Noise, hum, motors, clipping, gaps, lost samples and damaged files** were
   made by program, and mixed into that speech or saved on their own.
-- **Not tried**: a recorder that really lost samples, a real motor, a language
-  other than English, music.
+- **Not tried**: a recorder that really lost samples, a recording that really was
+  clipped first and turned down later, a recorder that writes one microphone to
+  both channels, a real motor, a language other than English, music.
 
 Start with a folder whose recordings you know. If a limit that you can set is
 wrong for them, set it, and **Save the set…** keeps it for the next folder.

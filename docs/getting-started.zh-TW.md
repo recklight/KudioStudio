@@ -6,7 +6,7 @@
 pip install kudiostudio
 ```
 
-KudioStudio 需要 Python 3.10 以上，以及 kudio 5.3.0 以上：每一項[檢測](checks.md)、分析和[指標](panels/metrics.md)面板的每個指標都由它計算，
+KudioStudio 需要 Python 3.10 以上，以及 kudio 5.5.0 以上：每一項[檢測](checks.md)、分析和[指標](panels/metrics.md)面板的每個指標都由它計算，
 播放和錄音也透過它的 sounddevice，pip 會一起裝好。視窗是程式自己提供的一個網頁，透過
 [pywebview](https://pywebview.flowrl.com/) 用系統本來就有的網頁元件畫出來：Windows 10 與 11
 是 WebView2，macOS 是 WebKit。KudioStudio 沒有在 macOS 上測過。在 Windows 上不必另外安裝 GUI 工具組。

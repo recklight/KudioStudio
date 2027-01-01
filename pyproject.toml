@@ -31,8 +31,9 @@ dependencies = [
     # mel axis. [audio] brings sounddevice: playback and both kinds of take.
     # 5.3 finds the gaps and seams for the checks of recordings, and tells how
     # much of a file is missing: before it, an MP3 that was cut came out as
-    # long as its header says
-    "kudio[viz,audio]>=5.3.0",
+    # long as its header says. 5.5 finds flat tops under full scale, and tells
+    # when both channels are one recording
+    "kudio[viz,audio]>=5.5.0",
     # the window: a page served from this process, shown in the system's own
     # web view (WebView2 on Windows, WebKit on macOS). Where pywebview finds
     # no web view to draw with, the page opens in the default browser instead
@@ -50,10 +51,10 @@ dependencies = [
 # empty: sounddevice comes with kudio[audio] in the core dependencies, and
 # pip install "kudiostudio[audio]" installs KudioStudio as it is
 audio = []
-eval = ["kudio[eval]>=5.3.0"]
+eval = ["kudio[eval]>=5.5.0"]
 # DNSMOS in the Metrics panel. The weights are NOT bundled -- see
 # kudio.find_dnsmos_model for where to get them.
-dnsmos = ["kudio[dnsmos]>=5.3.0"]
+dnsmos = ["kudio[dnsmos]>=5.5.0"]
 # learned models in the Enhance and Compare panels; pulls in PyTorch, hence
 # optional. 2.0 publishes weights the panels take by name (gtcrn-vbd16k)
 enhance = ["kudioenhance>=2.0"]

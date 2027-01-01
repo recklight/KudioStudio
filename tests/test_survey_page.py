@@ -166,7 +166,10 @@ def test_the_next_window_opens_with_the_checks_of_the_last_run(studio, rec, tmp_
     # one from another version, and one that is nothing of the kind
     studio.prefs.set("checks", {**got["setup"], "checks": {"knocks": {}, "level": {
         "version": 1, "settings": {}}}})
-    assert described()["notes"] == ["There is no check called knocks here, so it was left out."]
+    assert described()["notes"] == [
+        "There is no check called knocks here, so it was left out.",
+        "Level and quality works another way now than when this set was saved, so it can find "
+        "other things."]
     studio.prefs.set("checks", ["level"])
     assert described()["setup"] == checkset.standard()
 
